@@ -397,7 +397,7 @@ module iwm
 			2'b00: // data-in register (from disk drive) - MSB is 1 when data is valid
 				dataOutLo <= readDataLatch;
 			2'b01: // IWM status register - read only
-				dataOutLo <= { (selectExternalDriveNext ? senseExt : senseInt), 1'b0, diskEnableExt & diskEnableInt, iwmMode }; 
+				dataOutLo <= { (selectExternalDriveNext ? senseExt : senseInt), 1'b0, diskEnableExtNext | diskEnableIntNext, iwmMode };
 			2'b10: // handshake - read only
 				dataOutLo <= { _iwmBusy, _writeUnderrun, 6'b000000 };
 			2'b11: // IWM mode register when not enabled (write-only), or (write?) data register when enabled
@@ -450,7 +450,7 @@ module iwm
 			// reload after a valid CPU read, on latchClearCe rather than cen so the
 			// countdown start is not snapped to the 2-cycle grid at 16 MHz
 			if (latchClearCe) begin
-				if (iwmRead && readDataLatch[7]) begin
+				if (iwmRead && !q7Next && !q6Next && readDataLatch[7]) begin
 					readLatchClearTimer <= 4'hD; // clear latch 14 clocks after the conclusion of a valid read
 				end
 			end
@@ -459,6 +459,7 @@ module iwm
 			// NOTE: the real IWM must self-synchronize with the incoming data to determine when to latch it
 			if (cen && newByteReady) begin
 				readDataLatch <= readData;
+				readLatchClearTimer <= 0; // A pending clear belongs to the previous byte.
 			end
 			else if (latchClearCe && readLatchClearTimer == 4'd1) begin
 				readDataLatch <= 0;
