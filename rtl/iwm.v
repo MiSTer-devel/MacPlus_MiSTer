@@ -51,6 +51,7 @@ module iwm
 	input [1:0] insertDisk,
 	output [1:0] diskEject,
 	input [1:0] img800k,    // mounted file is 819,200 bytes: see floppy.v's port comment
+	input [1:0] diskTags,
 	input drive800k,        // drive mechanism: see floppy.v's port comment
 	input [1:0] mediaSides, // what the medium said at mount: see floppy.v
 	input [8:0] disk_pwm,   // spindle duty index 0..399: see floppy.v's tachometer
@@ -183,6 +184,7 @@ module iwm
 		.newByteReady(newByteReadyInt),
 		.insertDisk(insertDisk[0]),
 		.img800k(img800k[0]),
+		.diskTags(diskTags[0]),
 		.drive800k(drive800k),
 		.mediaSides(mediaSides[0]),
 		.disk_pwm(disk_pwm),
@@ -229,6 +231,7 @@ module iwm
 		.newByteReady(newByteReadyExt),
 		.insertDisk(insertDisk[1]),
 		.img800k(img800k[1]),
+		.diskTags(diskTags[1]),
 		.drive800k(drive800k),
 		.mediaSides(mediaSides[1]),
 		.disk_pwm(disk_pwm),

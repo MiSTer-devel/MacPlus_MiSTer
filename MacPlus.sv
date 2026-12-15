@@ -61,8 +61,8 @@ video_freak video_freak
 localparam CONF_STR = {
 	"MACPLUS;UART115200;",
 	"-;",
-	"S2,DSK,Mount Pri Floppy;",
-	"S3,DSK,Mount Sec Floppy;",
+	"S2,DSKIM*DC*,Mount Pri Floppy;",
+	"S3,DSKIM*DC*,Mount Sec Floppy;",
 	"-;",
 	"D0SC0,IMGVHD,Mount SCSI-6;",
 	"D0SC1,IMGVHD,Mount SCSI-5;",
@@ -443,9 +443,11 @@ wire snd_advance;
 
 // floppy disk image interface
 wire dskReadAckInt;
-wire [21:0] dskReadAddrInt;
+wire [21:0] dskReadAddrInt, dskReadAddrIntImage;
+assign dskReadAddrInt = dskReadAddrIntImage + (ldr_int_dc42 ? 22'd84 : 22'd0);
 wire dskReadAckExt;
-wire [21:0] dskReadAddrExt;
+wire [21:0] dskReadAddrExt, dskReadAddrExtImage;
+assign dskReadAddrExt = dskReadAddrExtImage + (ldr_ext_dc42 ? 22'd84 : 22'd0);
 
 // floppy image loader (SD-mount -> SDRAM), shared extra-slot-3 port
 wire [21:0] ldr_int_wr_addr, ldr_ext_wr_addr;
@@ -785,14 +787,15 @@ dataController_top #(.SCSI_DEVS(SCSI_DEVS), .SCSI_CD_DEV(SCSI_CD_DEV)) dc0
 	// floppy disk interface
 	.insertDisk({dsk_ext_ins, dsk_int_ins}),
 	.img800k({dsk_ext_ds, dsk_int_ds}),
+	.diskTags({ldr_ext_tags, ldr_int_tags}),
 	// the drive mechanism, from mac_model
 	.drive800k(drive800k),
 	// medium sidedness from each floppy_loader
 	.mediaSides({ldr_ext_media_ds, ldr_int_media_ds}),
 	.diskEject(diskEject),
-	.dskReadAddrInt(dskReadAddrInt),
+	.dskReadAddrInt(dskReadAddrIntImage),
 	.dskReadAckInt(dskReadAckInt),
-	.dskReadAddrExt(dskReadAddrExt),
+	.dskReadAddrExt(dskReadAddrExtImage),
 	.dskReadAckExt(dskReadAckExt),
 	.diskMotor(diskMotor),
 	.diskAct(diskAct),
@@ -870,6 +873,7 @@ wire        ldr_int_busy, ldr_ext_busy;
 wire [63:0] ldr_int_size, ldr_ext_size;
 wire        ldr_int_readonly, ldr_ext_readonly;
 wire        ldr_int_media_ds, ldr_ext_media_ds;
+wire        ldr_int_dc42, ldr_ext_dc42, ldr_int_tags, ldr_ext_tags;
 
 floppy_loader ldr_int
 (
@@ -897,6 +901,8 @@ floppy_loader ldr_int
 	.loaded_size(ldr_int_size),
 	.readonly_latched(ldr_int_readonly),
 	.media_ds(ldr_int_media_ds),
+	.is_dc42(ldr_int_dc42),
+	.has_tags(ldr_int_tags),
 	.busy(ldr_int_busy)
 );
 
@@ -926,6 +932,8 @@ floppy_loader ldr_ext
 	.loaded_size(ldr_ext_size),
 	.readonly_latched(ldr_ext_readonly),
 	.media_ds(ldr_ext_media_ds),
+	.is_dc42(ldr_ext_dc42),
+	.has_tags(ldr_ext_tags),
 	.busy(ldr_ext_busy)
 );
 
@@ -1029,7 +1037,7 @@ wire dsk_ext_ins = dsk_ext_ds || dsk_ext_ss;
 // insertDisk goes true only once ldr_*_done fires (the whole image is in
 // SDRAM) and drops on a remount, so nothing reads mid-reload
 always @(posedge clk_sys) begin
-	if (img_mounted[2] && img_size != 0) begin
+	if (img_mounted[2]) begin
 		dsk_int_ds <= 1'b0;
 		dsk_int_ss <= 1'b0;
 	end
@@ -1045,7 +1053,7 @@ always @(posedge clk_sys) begin
 end	
 
 always @(posedge clk_sys) begin
-	if (img_mounted[3] && img_size != 0) begin
+	if (img_mounted[3]) begin
 		dsk_ext_ds <= 1'b0;
 		dsk_ext_ss <= 1'b0;
 	end

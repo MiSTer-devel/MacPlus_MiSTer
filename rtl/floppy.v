@@ -79,6 +79,7 @@ module floppy
 	input insertDisk,
 	// the mounted file is 819,200 bytes rather than 409,600
 	input img800k,
+	input diskTags,
 	// the drive mechanism: 1 = 800K double-sided, 0 = 400K single-sided
 	input drive800k,
 	// the medium's own sidedness, from floppy_loader.v's mount-time sniff
@@ -170,6 +171,8 @@ module floppy
 		
 		.side    ( driveSide ),
 		.sides   ( doubleSidedDisk ),
+		.image_tags(diskTags),
+		.image_800k(img800k),
 		.track   ( driveTrack ),
 
 		.addr    ( dskReadAddr ),

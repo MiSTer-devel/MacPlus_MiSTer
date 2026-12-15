@@ -9,7 +9,7 @@ I've tried to optimize the code by converting to synchronous style and fixing so
 * Copy the [*.rbf](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) onto the root of SD card
 * Copy [boot0.rom & boot1.rom](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) (Plus and SE ROM files) to MacPlus folder
 * To use the 128K or 512K models, also copy [boot2.rom](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) (64K ROM file) to MacPlus folder
-* Copy disk images in dsk format (e.g. Disk605.dsk) to MacPlus folder
+* Copy disk images in dsk or Disk Copy 4.2 format (e.g. Disk605.dsk) to MacPlus folder
 
 After a few seconds, the floppy disk icon should appear. Open the on-screen display using the F12 key and select the a disk image. The disk image mounts as a block device and is available to the Mac almost immediately. If a bootable system is found on disk, a smiling Mac icon will appear. MacPlus will then begin booting into the desktop.
 
@@ -31,7 +31,7 @@ The "Memory" option applies to the Plus and SE only; the SCSI, CD-ROM and CD Vol
 
 Internal and external floppy disk drives are both supported. The first and second entries in the OSD correspond to the internal and external floppy disk drives, respectively.
 
-Floppy disk images need to be in raw disk format (a.k.a. DiskDup format) with a .dsk extension. Single-sided 400k disk images must be exactly 409,600 bytes in size. Double-sided 800k disk images must be exactly 819,200 bytes in size.  Disk Copy 4.2 files are not currently supported. They are largely the same as raw disk format, but include an additional 84-byte header. A tool to convert DC42 format to dsk is available [here](https://www.bigmessowires.com/2013/12/16/macintosh-diskcopy-4-2-floppy-image-converter/).
+Floppy disk images may be raw DiskDup images (.dsk) or Disk Copy 4.2 images (.image, .dc42). Raw single-sided 400k images must be exactly 409,600 bytes and double-sided 800k images exactly 819,200 bytes. A Disk Copy 4.2 image is accepted when it has the standard 84-byte header and a 400k or 800k data fork, followed either by no tag fork or by the matching 9,600-byte or 19,200-byte one. The 12 tag bytes of each sector go out on the emulated disk ahead of its 512 data bytes, as on a real floppy, so software that reads the tags sees them. Disk Copy 4.2 images always mount write-protected.
 
 Floppy disk images are writable when "Floppy Write" is set to On (the default is Off). An image marked read-only on the SD card stays write-protected. Disks can be erased and reformatted from the Mac (Special > Erase Disk), One-Sided or Two-Sided; an 800k image erased One-Sided becomes a 400k volume.
 
