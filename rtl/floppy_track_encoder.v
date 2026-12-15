@@ -22,6 +22,8 @@ module floppy_track_encoder (
 
    input 			side,
    input 			sides,
+   input             image_tags,
+   input             image_800k,
    input [6:0] 	track, // current track
 
 	output reg [21:0] 	addr,   // address to fetch from
@@ -36,12 +38,16 @@ module floppy_track_encoder (
    input             wr_end          // pulse: the write is over, the head is reading again
 );
 
+wire [10:0] disk_sector = (sides ? {soff, 1'b0} : {1'b0, soff}) +
+                          (side ? {7'd0, spt} : 11'd0) + {7'd0, sector};
+wire [21:0] sector_byte = {2'd0, disk_sector, 9'd0};
+wire [21:0] tag_byte = (image_800k ? 22'd819200 : 22'd409600) +
+                       {8'd0, disk_sector, 3'd0} + {9'd0, disk_sector, 2'd0};
+
 always @(posedge clk) begin
-	addr <= 
-		{ 3'b00, soff, 9'd0 } +                 // sector offset * 512 for two sides
-		(sides?{ 3'b00, soff, 9'd0 }:22'd0) +   // another sector offset * 512 for two sides
-		(side?{ 9'd0, spt, 9'd0 }:22'd0) +      // side * sectors * 512
-		{ 9'd0, sector, src_offset };           // offset within track
+    addr <= image_tags && src_offset < 10'd12
+          ? tag_byte + {12'd0, src_offset}
+          : sector_byte + {12'd0, src_offset} - (image_tags ? 22'd12 : 22'd0);
 end
 
    // number of sectors on current track
@@ -225,7 +231,11 @@ end
    reg [7:0]  c3;
    reg 	      c3x;
 
-   wire       nibbler_reset = (state == STATE_DHDR);
+   // Fetch and encode the first tag group while emitting the data prologue.
+   // Its first code is ready immediately after the prologue's sector number.
+   wire prefetch = image_tags ? (state == STATE_DHDR) : (state == STATE_DPRE);
+   wire nibbler_reset = image_tags ? (state == STATE_SYN1) : (state == STATE_DHDR);
+   wire [9:0] data_codes = image_tags ? 10'd699 : 10'd683;
    reg [1:0]  cnt;
 
    reg [7:0] nib_xor_0;
@@ -235,9 +245,7 @@ end
    // request an input byte. this happens 4 byte ahead of output.
    // only three bytes are read while four bytes are written due
    // to 6:2 encoding
-   wire strobe = ((state == STATE_DPRE) || 
-		    ((state == STATE_DATA) && (count < 683-4-1))) 
-					&& (cnt != 3);
+   wire strobe = (prefetch || (state == STATE_DATA && count < data_codes - 10'd5)) && cnt != 3;
 
 reg [7:0] data_latch;
 always @(posedge clk) if(ready && strobe) data_latch <= idata;
@@ -253,11 +261,11 @@ always @(posedge clk or posedge nibbler_reset) begin
 		nib_xor_0 <= 8'h00;
 		nib_xor_1 <= 8'h00;
 		nib_xor_2 <= 8'h00;
-   end else if(ready && ((state == STATE_DPRE) || (state == STATE_DATA))) begin
+   end else if(ready && (prefetch || state == STATE_DATA)) begin
 		cnt <= cnt + 2'd1;
   
 		// memory read during cnt 0-3
-		if(count < 683-4) begin
+		if(count < data_codes - 10'd4) begin
 	    
 			// encode first byte
 			if(cnt == 1) begin
@@ -304,13 +312,13 @@ wire [5:0] nib_out =
 reg [3:0]  state; 
 reg [9:0]  count;
 reg [3:0]  sector;
-reg [8:0] src_offset;
+reg [9:0] src_offset;
 always @(posedge clk or posedge rst) begin
 	if(rst) begin
 		count <= 10'd0;
 		state <= STATE_SYN0;
 		sector <= 4'd0;
-	   src_offset <= 9'd0;
+	   src_offset <= 10'd0;
 		gap_cnt <= 14'd0;
 	end else if(relay) begin
 		// pick the layout up relay_ahead bytes short of the written mark
@@ -318,12 +326,12 @@ always @(posedge clk or posedge rst) begin
 		gap_cnt <= relay_ahead;
 		count <= 10'd0;
 		sector <= relay_sector;
-		src_offset <= 9'd0;
+		src_offset <= 10'd0;
 	end else if(ready) begin
 		count <= count + 10'd1;
 
 	   if(strobe)
-			src_offset <= src_offset + 9'd1;
+			src_offset <= src_offset + 10'd1;
 
 		case(state)
 
@@ -363,7 +371,7 @@ always @(posedge clk or posedge rst) begin
    	   // send 4 bytes data block hdr
 			STATE_DHDR: begin
 				if(count == 3) begin
-					state <= STATE_DZRO;
+					state <= image_tags ? STATE_DATA : STATE_DZRO;
 					count <= 10'd0;
 				end
 			end
@@ -386,7 +394,7 @@ always @(posedge clk or posedge rst) begin
 
       	// send 512 bytes data block 6:2 encoded in 683 bytes
 			STATE_DATA: begin
-				if(count == 682) begin
+				if(count == data_codes - 10'd1) begin
 					state <= STATE_DSUM;
 					count <= 10'd0;
 				end
@@ -414,7 +422,7 @@ always @(posedge clk or posedge rst) begin
 				begin
 					count <= 10'd0;
 					state <= STATE_SYN0;
-				   src_offset <= 9'd0;
+				   src_offset <= 10'd0;
 		 
 					// interleave of 1
 //					if(sector != spt-4'd1) sector <= sector + 4'd1;

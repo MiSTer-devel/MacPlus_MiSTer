@@ -7,6 +7,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/cd_audio.sv
 set_global_assignment -name VERILOG_FILE rtl/dc_blocker_slow.v
 set_global_assignment -name VERILOG_FILE rtl/cd_mix.v
 set_global_assignment -name VERILOG_FILE rtl/floppy_track_encoder.v
+set_global_assignment -name VERILOG_FILE rtl/dc42_header.v
 set_global_assignment -name VERILOG_FILE rtl/floppy_track_decoder.v
 set_global_assignment -name VERILOG_FILE rtl/floppy_write_committer.v
 set_global_assignment -name VERILOG_FILE rtl/floppy_loader.v

@@ -84,6 +84,7 @@ module dataController_top(
 	output memoryOverlayOn,
 	input [1:0] insertDisk,
 	input [1:0] img800k,    // mounted file is 819,200 bytes: see floppy.v's port comment
+	input [1:0] diskTags,
 	input drive800k,        // drive mechanism: see floppy.v's port comment
 	input [1:0] mediaSides, // what the medium said at mount: see floppy.v
 	output [1:0] diskEject,
@@ -524,6 +525,7 @@ module dataController_top(
 		.dataOut(iwmDataOut),
 		.insertDisk(insertDisk),
 		.img800k(img800k),
+		.diskTags(diskTags),
 		.drive800k(drive800k),
 		.mediaSides(mediaSides),
 		.disk_pwm(disk_pwm),
