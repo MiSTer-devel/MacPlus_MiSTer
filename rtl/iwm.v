@@ -54,6 +54,7 @@ module iwm
 	input [1:0] diskTags,
 	input drive800k,        // drive mechanism: see floppy.v's port comment
 	input [1:0] mediaSides, // what the medium said at mount: see floppy.v
+	input [1:0] moof,       // the image is a MOOF bitstream: see floppy_moof.v
 	input [8:0] disk_pwm,   // spindle duty index 0..399: see floppy.v's tachometer
 	
 	output [1:0] diskMotor,
@@ -71,10 +72,12 @@ module iwm
 
 	output [21:0] dskWriteAddrInt,
 	output [15:0] dskWriteDataInt,
+	output  [1:0] dskWriteDsInt,
 	output        dskWriteReqInt,
 	input         dskWriteAckInt,
 	output [21:0] dskWriteAddrExt,
 	output [15:0] dskWriteDataExt,
+	output  [1:0] dskWriteDsExt,
 	output        dskWriteReqExt,
 	input         dskWriteAckExt,
 
@@ -107,19 +110,20 @@ module iwm
 	reg ca0Next, ca1Next, ca2Next, lstrbNext, selectExternalDriveNext, q6Next, q7Next;
 	wire advanceDriveHead; // prevents overrun when debugging, does not exit on a real Mac!
 	reg [7:0] readDataLatch;
-	wire _iwmBusy, _writeUnderrun;
-	// write buffer empty, muxed from the selected drive
-	assign _iwmBusy       = ~(selectExternalDrive ? writeBusyExt : writeBusyInt);
-	assign _writeUnderrun = ~(selectExternalDrive ? writeUnderrunExt : writeUnderrunInt);
+	// write handshake register bits 7 (buffer empty) and 6 (no underrun), owned
+	// by the serial write machine below
+	reg writeBufferEmpty, writeNoUnderrun;
 
 	// floppy disk drives 
 	reg diskEnableExt, diskEnableInt;
 	reg diskEnableExtNext, diskEnableIntNext;
 	wire newByteReadyInt;
 	wire [7:0] readDataInt;
+	wire readTransitionInt;
 	wire senseInt = readDataInt[7]; // bit 7 doubles as the sense line here
 	wire newByteReadyExt;
 	wire [7:0] readDataExt;
+	wire readTransitionExt;
 	// a DCD image is mounted (rtl/dcd.v)
 	wire dcdPresent;
 
@@ -142,13 +146,11 @@ module iwm
 	// the DCD still holds the external port
 	wire dcdOwnsPort = dcdPresent & ~chainSel;
 
-	// write path: the target drive follows selectExternalDriveNext, as q7Next/q6Next
+	// a CPU write to the data register: Q7=Q6=1 with a drive enabled
 	wire dataRegWrite = (_cpuRW == 1'b0) && selectIWM && (_cpuLDS == 1'b0) &&
 	                    ({q7Next, q6Next} == 2'b11) && (diskEnableExt | diskEnableInt);
-	wire writeReqInt = cen && dataRegWrite && !selectExternalDriveNext;
-	wire writeReqExt = cen && dataRegWrite &&  selectExternalDriveNext;
 
-	// dataRegWrite is a level held for three cen samples; the DCD needs an edge
+	// dataRegWrite is a level held for three cen samples; take its first one
 	reg dataRegWriteSeen;
 	always @(posedge clk or negedge _reset) begin
 		if (_reset == 1'b0)
@@ -156,11 +158,24 @@ module iwm
 		else if (cen)
 			dataRegWriteSeen <= dataRegWrite;
 	end
-	wire writeReqDcd = cen && dataRegWrite && !dataRegWriteSeen &&
-	                   selectExternalDriveNext;
+	wire dataRegWriteStrobe = cen && dataRegWrite && !dataRegWriteSeen;
 
-	wire writeBusyInt, writeUnderrunInt;
-	wire writeBusyExt, writeUnderrunExt;
+	// The DCD still takes bytes as the CPU writes them, not as the IWM shifts
+	// them out; see the write machine below.
+	wire writeReqDcd = dataRegWriteStrobe && selectExternalDriveNext;
+
+	// Floppies take each byte as the write machine moves it from the data
+	// register into the shifter (see writeLoadStrobe below).
+	wire       writeLoadStrobe;
+	wire [7:0] writeLoadByte;
+	wire writeReqInt = writeLoadStrobe && !selectExternalDrive;
+	wire writeReqExt = writeLoadStrobe &&  selectExternalDrive;
+
+	// MOOF drives record each bit cell as it shifts out
+	wire writeCellStrobe;
+	wire writeCellBit;
+	wire writeCellInt = writeCellStrobe && !selectExternalDrive;
+	wire writeCellExt = writeCellStrobe &&  selectExternalDrive;
 
 	floppy floppyInt
 	(
@@ -177,9 +192,9 @@ module iwm
 		// a real IWM enables one drive at a time; keeps the chain walk's LSTRB
 		// (EJECT in state 7) from the internal drive
 		._enable(~(diskEnableInt & driveSel & ~selectExternalDrive)),
-		// dataInLo directly: a registered copy would lag writeReqInt by one cycle
-		.writeData(dataInLo),
+		.writeData(writeLoadByte),
 		.readData(readDataInt),
+		.readTransition(readTransitionInt),
 		.advanceDriveHead(advanceDriveHead),
 		.newByteReady(newByteReadyInt),
 		.insertDisk(insertDisk[0]),
@@ -187,6 +202,7 @@ module iwm
 		.diskTags(diskTags[0]),
 		.drive800k(drive800k),
 		.mediaSides(mediaSides[0]),
+		.moof(moof[0]),
 		.disk_pwm(disk_pwm),
 		.diskEject(diskEject[0]),
 
@@ -199,11 +215,12 @@ module iwm
 
 		.writeReq(writeReqInt),
 		.writeProtect(writeProtect[0]),
-		.writeBusy(writeBusyInt),
-		.writeUnderrun(writeUnderrunInt),
 		.writeMode(q7),
+		.writeCell(writeCellInt),
+		.writeBit(writeCellBit),
 		.dskWriteAddr(dskWriteAddrInt),
 		.dskWriteData(dskWriteDataInt),
+		.dskWriteDs(dskWriteDsInt),
 		.dskWriteReq(dskWriteReqInt),
 		.dskWriteAck(dskWriteAckInt),
 
@@ -225,8 +242,9 @@ module iwm
 		.lstrb(lstrb),
 		// disabled while the DCD owns the port
 		._enable(~(diskEnableExt & ~dcdOwnsPort)),
-		.writeData(dataInLo), // see floppyInt's writeData comment above
+		.writeData(writeLoadByte),
 		.readData(readDataExt),
+		.readTransition(readTransitionExt),
 		.advanceDriveHead(advanceDriveHead),
 		.newByteReady(newByteReadyExt),
 		.insertDisk(insertDisk[1]),
@@ -234,6 +252,7 @@ module iwm
 		.diskTags(diskTags[1]),
 		.drive800k(drive800k),
 		.mediaSides(mediaSides[1]),
+		.moof(moof[1]),
 		.disk_pwm(disk_pwm),
 		.diskEject(diskEject[1]),
 
@@ -246,11 +265,12 @@ module iwm
 
 		.writeReq(writeReqExt),
 		.writeProtect(writeProtect[1]),
-		.writeBusy(writeBusyExt),
-		.writeUnderrun(writeUnderrunExt),
 		.writeMode(q7),
+		.writeCell(writeCellExt),
+		.writeBit(writeCellBit),
 		.dskWriteAddr(dskWriteAddrExt),
 		.dskWriteData(dskWriteDataExt),
+		.dskWriteDs(dskWriteDsExt),
 		.dskWriteReq(dskWriteReqExt),
 		.dskWriteAck(dskWriteAckExt),
 
@@ -300,9 +320,12 @@ module iwm
 
 	wire [7:0] readData = selectExternalDrive ? readDataExtSel : readDataInt;
 	wire newByteReady = selectExternalDrive ? newByteReadyExtSel : newByteReadyInt;
+	wire readTransition = selectExternalDrive ? readTransitionExt : readTransitionInt;
+	wire dcdByteRead = selectExternalDrive && dcdOwnsPort;
+	wire floppyReadActive = !q7 && (selectExternalDrive ? (diskEnableExt && !dcdOwnsPort) :
+	                                                      (diskEnableInt && driveSel));
 	
-	// iwmMode is written and read back but no bit of it affects behaviour;
-	// latch mode is always L=1
+	// IWM mode register, written while the controller is disabled.
 	reg [4:0] iwmMode;
 	/* IWM mode register: S C M H L
  	 S	Clock speed:
@@ -396,13 +419,16 @@ module iwm
 		dataOutLo = 8'hEF;
 		
 		// reading any IWM address returns state as selected by Q7 and Q6
-		case ({q7Next,q6Next}) 
+		// the access's own switch takes effect before the read, as in MAME's
+		// control() then read()
+		case ({q7Next,q6Next})
 			2'b00: // data-in register (from disk drive) - MSB is 1 when data is valid
-				dataOutLo <= readDataLatch;
+				// all ones while no drive is enabled
+				dataOutLo <= (diskEnableExtNext | diskEnableIntNext) ? readDataLatch : 8'hFF;
 			2'b01: // IWM status register - read only
 				dataOutLo <= { (selectExternalDriveNext ? senseExt : senseInt), 1'b0, diskEnableExtNext | diskEnableIntNext, iwmMode };
-			2'b10: // handshake - read only
-				dataOutLo <= { _iwmBusy, _writeUnderrun, 6'b000000 };
+			2'b10: // handshake - read only; bits 5-0 read as ones
+				dataOutLo <= { writeBufferEmpty, writeNoUnderrun, 6'b111111 };
 			2'b11: // IWM mode register when not enabled (write-only), or (write?) data register when enabled
 				dataOutLo <= 0;
 		endcase
@@ -427,9 +453,49 @@ module iwm
 		end
 	end
 
-	// Manage incoming bytes from the disk drive
+	// The IWM reads a serial pulse stream using a rolling transition window.
+	// EDGE0 accepts flux within a window and emits zero when the window expires;
+	// EDGE1 emits one after the half-window following an accepted transition.
 	wire iwmRead = (_cpuRW == 1'b1 && selectIWM == 1'b1 && _cpuLDS == 1'b0);
 	reg [3:0] readLatchClearTimer;
+	reg [7:0] readShiftRegister;
+	reg [5:0] readWindowTimer;
+	reg [1:0] readWindowState;
+	reg       floppyReadActiveD;
+	reg       syncReadUpdatePending;
+	reg [3:0] syncReadUpdateTimer;
+	reg [5:0] readWindowCycles;
+	reg [5:0] readHalfWindowCycles;
+	reg [3:0] readRegisterUpdateDelay;
+	localparam [1:0] READ_WINDOW_IDLE = 2'd0;
+	localparam [1:0] READ_WINDOW_EDGE0 = 2'd1;
+	localparam [1:0] READ_WINDOW_EDGE1 = 2'd2;
+
+	always @(*) begin
+		case (iwmMode[4:3])
+			2'b00: begin readWindowCycles = 6'd28; readHalfWindowCycles = 6'd14; end
+			2'b01: begin readWindowCycles = 6'd14; readHalfWindowCycles = 6'd7;  end
+			2'b10: begin readWindowCycles = 6'd36; readHalfWindowCycles = 6'd16; end
+			default: begin readWindowCycles = 6'd16; readHalfWindowCycles = 6'd8; end
+		endcase
+		readRegisterUpdateDelay = iwmMode[3] ? 4'd4 : 4'd8;
+	end
+
+	wire readShiftOne = readWindowState == READ_WINDOW_EDGE1 &&
+	                     readWindowTimer >= readHalfWindowCycles - 6'd1;
+	// floppy.v's transition pulse is 0.5 us wide; the window takes its leading
+	// edge, so one pulse is one transition however the windows fall
+	reg  readTransitionD;
+	always @(posedge clk or negedge _reset)
+		if (_reset == 1'b0) readTransitionD <= 1'b0;
+		else if (cen)       readTransitionD <= readTransition;
+	wire readTransitionEdge = readTransition && !readTransitionD;
+
+	wire readShiftZero = readWindowState == READ_WINDOW_EDGE0 && !readTransitionEdge &&
+	                     readWindowTimer >= readWindowCycles - 6'd1;
+	wire readShiftStrobe = cen && floppyReadActive && (readShiftOne || readShiftZero);
+	wire readCellBit = readWindowState == READ_WINDOW_EDGE1;
+	wire [7:0] readShiftNext = {readShiftRegister[6:0], readCellBit};
 
 	// The latch-clear countdown scales with CPU speed: the .Sony driver polls
 	// bit 7 about 2.0 us apart at 8 MHz and 1.0 us at 16 MHz, and a latch that
@@ -441,6 +507,12 @@ module iwm
 		if (_reset == 1'b0) begin
 			readDataLatch <= 0;
 			readLatchClearTimer <= 0;
+			readShiftRegister <= 8'd0;
+			readWindowTimer <= 6'd0;
+			readWindowState <= READ_WINDOW_IDLE;
+			floppyReadActiveD <= 1'b0;
+			syncReadUpdatePending <= 1'b0;
+			syncReadUpdateTimer <= 4'd0;
 		end
 		else begin
 			// a countdown timer governs how long after a data latch read before the latch is cleared
@@ -453,22 +525,256 @@ module iwm
 			// reload after a valid CPU read, on latchClearCe rather than cen so the
 			// countdown start is not snapped to the 2-cycle grid at 16 MHz
 			if (latchClearCe) begin
-				if (iwmRead && !q7Next && !q6Next && readDataLatch[7]) begin
-					readLatchClearTimer <= 4'hD; // clear latch 14 clocks after the conclusion of a valid read
+				if (iwmMode[1] && iwmRead && !q7Next && !q6Next && readDataLatch[7]) begin
+					readLatchClearTimer <= 4'hE; // clear latch 14 clocks after the conclusion of a valid read
 				end
 			end
 
-			// when the drive indicates that a new byte is ready, latch it
-			// NOTE: the real IWM must self-synchronize with the incoming data to determine when to latch it
-			if (cen && newByteReady) begin
-				readDataLatch <= readData;
-				readLatchClearTimer <= 0; // A pending clear belongs to the previous byte.
+			if (cen) begin
+				floppyReadActiveD <= floppyReadActive;
+				if (!floppyReadActive) begin
+					readWindowTimer <= 6'd0;
+					readWindowState <= READ_WINDOW_IDLE;
+					syncReadUpdatePending <= 1'b0;
+					syncReadUpdateTimer <= 4'd0;
+				end else if (!floppyReadActiveD) begin
+					// Start in S_IDLE, then wait one full window before looking
+					// for transitions in the following window.
+					readWindowTimer <= 6'd0;
+					readWindowState <= READ_WINDOW_IDLE;
+					readShiftRegister <= 8'd0;
+					readDataLatch <= 8'd0;
+					syncReadUpdatePending <= 1'b0;
+					syncReadUpdateTimer <= 4'd0;
+				end else begin
+					case (readWindowState)
+						READ_WINDOW_IDLE: begin
+							if (readWindowTimer >= readWindowCycles - 6'd1) begin
+								readWindowTimer <= 6'd0;
+								readWindowState <= READ_WINDOW_EDGE0;
+							end else
+								readWindowTimer <= readWindowTimer + 6'd1;
+						end
+						READ_WINDOW_EDGE0: begin
+							if (readTransitionEdge) begin
+								readWindowTimer <= 6'd0;
+								readWindowState <= READ_WINDOW_EDGE1;
+							end else if (readShiftZero) begin
+								readWindowTimer <= 6'd0;
+							end else
+								readWindowTimer <= readWindowTimer + 6'd1;
+						end
+						READ_WINDOW_EDGE1: begin
+							if (readShiftOne) begin
+								readWindowTimer <= 6'd0;
+								readWindowState <= READ_WINDOW_EDGE0;
+							end else
+								readWindowTimer <= readWindowTimer + 6'd1;
+						end
+						default: begin
+							readWindowTimer <= 6'd0;
+							readWindowState <= READ_WINDOW_IDLE;
+						end
+					endcase
+
+					if (readShiftStrobe) begin
+						readShiftRegister <= readShiftNext;
+						if (readShiftNext[7]) begin
+							readDataLatch <= readShiftNext;
+							readShiftRegister <= 8'd0;
+							syncReadUpdatePending <= 1'b0;
+							// a fresh byte cancels a pending clear of the last one
+							// (MAME zeroes m_async_update here)
+							readLatchClearTimer <= 4'd0;
+						end else if (!iwmMode[1] && readShiftNext >= 8'd4) begin
+							// Synchronous mode exposes partial data once the shifter
+							// reaches the IWM's 0x04 threshold.
+							readDataLatch <= readShiftNext;
+							syncReadUpdatePending <= 1'b0;
+						end else if (!iwmMode[1] && readShiftNext >= 8'd2) begin
+							syncReadUpdatePending <= 1'b1;
+							syncReadUpdateTimer <= readRegisterUpdateDelay;
+						end
+					end
+
+					if (syncReadUpdatePending &&
+					    !(readShiftStrobe && readShiftNext >= 8'd2)) begin
+						if (syncReadUpdateTimer <= 4'd1) begin
+							readDataLatch <= readShiftStrobe ? readShiftNext : readShiftRegister;
+							syncReadUpdatePending <= 1'b0;
+							syncReadUpdateTimer <= 4'd0;
+						end else
+							syncReadUpdateTimer <= syncReadUpdateTimer - 4'd1;
+					end
+				end
 			end
-			else if (latchClearCe && readLatchClearTimer == 4'd1) begin
+
+			// Reading status with Q6 high clears the read shifter.
+			if (iwmRead && !q7Next && q6Next) begin
+				readShiftRegister <= 8'd0;
+				syncReadUpdatePending <= 1'b0;
+				syncReadUpdateTimer <= 4'd0;
+			end
+
+			// The HD20 block device still presents byte-ready data; retain that
+			// adapter while floppy drives use the serial transition receiver.
+			if (cen && dcdByteRead && newByteReady)
+				readDataLatch <= readData;
+			else if (iwmMode[1] && latchClearCe && readLatchClearTimer == 4'd1 &&
+			         !(readShiftStrobe && readShiftNext[7]) &&
+			         !(cen && dcdByteRead && newByteReady)) begin
 				readDataLatch <= 0;
 			end
 		end
 	end
+
+	// Serial write machine, after MAME's iwm_device MODE_WRITE states. In
+	// asynchronous mode the CPU fills a one-byte data register; 7 clocks before
+	// the first bit cell of each byte the IWM moves it into the shifter and
+	// raises handshake bit 7 (buffer empty) so the CPU can supply the next byte
+	// while this one shifts out. Finding the register still empty at that point
+	// is an underrun: handshake bit 6 drops and the write stops until write
+	// mode is left and entered again. Synchronous mode has no buffer: CPU
+	// writes go straight to the shifter, which runs on without byte framing.
+	//
+	// Bit cells are two half-windows long (16 clocks in the Mac's mode $1F, 2
+	// us at 8 MHz). A one is a flux transition at mid-cell; writeCellStrobe
+	// marks each mid-cell with its bit for the MOOF player. The sector-image
+	// floppies take whole bytes at the load instead.
+	localparam [2:0] WRITE_IDLE     = 3'd0;
+	localparam [2:0] WRITE_LOAD     = 3'd1;
+	localparam [2:0] WRITE_MIDDLE   = 3'd2;
+	localparam [2:0] WRITE_END      = 3'd3;
+	localparam [2:0] WRITE_UNDERRUN = 3'd4;
+
+	wire iwmActive = diskEnableExt | diskEnableInt;
+	wire writeMode = iwmActive && q7;
+
+	reg [2:0] writeState;
+	reg [4:0] writeTimer;    // clocks until the next state action
+	reg [3:0] writeBitCount;
+	reg [7:0] writeDataReg;
+	reg [7:0] writeShift;
+	reg       writeModeD;
+	reg       writeLoadStrobeReg;
+	reg [7:0] writeLoadByteReg;
+	reg       writeCellStrobeReg; // a bit cell's mid-point: MOOF drives record it
+	reg       writeCellBitReg;
+
+	// one clk wide at the cen after the load: floppy.v samples it every clk
+	assign writeLoadStrobe = cen && writeLoadStrobeReg;
+	assign writeLoadByte   = writeLoadByteReg;
+	assign writeCellStrobe = cen && writeCellStrobeReg;
+	assign writeCellBit    = writeCellBitReg;
+
+	// Half-window less one, for the down-counter. The 7 MHz fast mode's 7-clock
+	// half-window leaves no time between the load and the first mid-cell; that
+	// mode is only meaningful with a 7 MHz fclk and is clamped to one clock.
+	wire [4:0] writeHalfM1  = readHalfWindowCycles[4:0] - 5'd1;
+	wire [4:0] writeAfterLoadM1 = (readHalfWindowCycles[4:0] > 5'd8) ?
+	                              readHalfWindowCycles[4:0] - 5'd8 : 5'd0;
+
+	always @(posedge clk or negedge _reset) begin
+		if (_reset == 1'b0) begin
+			writeState         <= WRITE_IDLE;
+			writeTimer         <= 5'd0;
+			writeBitCount      <= 4'd0;
+			writeDataReg       <= 8'd0;
+			writeShift         <= 8'd0;
+			writeModeD         <= 1'b0;
+			writeLoadStrobeReg <= 1'b0;
+			writeLoadByteReg   <= 8'd0;
+			writeCellStrobeReg <= 1'b0;
+			writeCellBitReg    <= 1'b0;
+			writeBufferEmpty   <= 1'b1; // MAME resets the handshake to $BF
+			writeNoUnderrun    <= 1'b0;
+		end else if (cen) begin
+			writeModeD         <= writeMode;
+			writeLoadStrobeReg <= 1'b0;
+			writeCellStrobeReg <= 1'b0;
+
+			if (!iwmActive)
+				writeNoUnderrun <= 1'b0; // motor off clears bit 6; Q7 low alone does not
+
+			if (!writeMode) begin
+				writeState <= WRITE_IDLE;
+				writeTimer <= 5'd0;
+			end else if (!writeModeD) begin
+				// entering write mode, which also takes MAME's S_IDLE step at once;
+				// the buffer-empty flag is left as it was
+				writeNoUnderrun <= 1'b1;
+				if (iwmMode[1]) begin
+					writeState    <= WRITE_LOAD;
+					writeBitCount <= 4'd8;
+					writeTimer    <= 5'd6; // load 7 clocks after entry
+				end else begin
+					writeShift <= writeDataReg;
+					writeState <= WRITE_MIDDLE;
+					writeTimer <= writeHalfM1;
+				end
+			end else if (writeTimer != 5'd0) begin
+				writeTimer <= writeTimer - 5'd1;
+			end else begin
+				case (writeState)
+					WRITE_IDLE: begin
+						if (iwmMode[1]) begin
+							writeState    <= WRITE_LOAD;
+							writeBitCount <= 4'd8;
+							writeTimer    <= 5'd6;
+						end else begin
+							writeShift <= writeDataReg;
+							writeState <= WRITE_MIDDLE;
+							writeTimer <= writeHalfM1;
+						end
+					end
+					WRITE_LOAD: begin
+						if (writeBufferEmpty) begin
+							writeNoUnderrun <= 1'b0;
+							writeState      <= WRITE_UNDERRUN;
+						end else begin
+							writeShift         <= writeDataReg;
+							writeLoadByteReg   <= writeDataReg;
+							writeBufferEmpty   <= 1'b1;
+							writeLoadStrobeReg <= 1'b1;
+							writeState         <= WRITE_MIDDLE;
+							writeTimer         <= writeAfterLoadM1;
+						end
+					end
+					WRITE_MIDDLE: begin
+						writeCellStrobeReg <= 1'b1;
+						writeCellBitReg    <= writeShift[7];
+						writeShift      <= {writeShift[6:0], 1'b0};
+						writeState      <= WRITE_END;
+						writeTimer      <= writeHalfM1;
+					end
+					WRITE_END: begin
+						if (iwmMode[1] && writeBitCount == 4'd1) begin
+							writeState    <= WRITE_LOAD;
+							writeBitCount <= 4'd8;
+							writeTimer    <= 5'd6;
+						end else begin
+							writeBitCount <= writeBitCount - 4'd1;
+							writeState    <= WRITE_MIDDLE;
+							writeTimer    <= writeHalfM1;
+						end
+					end
+					default: ; // WRITE_UNDERRUN holds until write mode is left
+				endcase
+			end
+
+			// The data register write lands after the state step, as MAME's
+			// data_w follows control()'s sync(). MAME clears bit 7 only in latch
+			// mode, which would underrun every unlatched async write; it is
+			// cleared on every write here.
+			if (dataRegWriteStrobe) begin
+				writeDataReg     <= dataInLo;
+				writeBufferEmpty <= 1'b0;
+				if (!iwmMode[1] && writeMode)
+					writeShift <= dataInLo;
+			end
+		end
+	end
+
 	// inert: floppy.v hardwires readyToAdvanceHead to 1
 	assign advanceDriveHead = readLatchClearTimer == 1'b1; // prevents overrun when debugging, does not exist on a real Mac!
 endmodule

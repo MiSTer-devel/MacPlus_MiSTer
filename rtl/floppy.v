@@ -73,6 +73,7 @@ module floppy
 	input _enable,
 	input [7:0] writeData,
 	output [7:0] readData,
+	output readTransition,     // 0.5 us pulse for each serialized one bit
 
 	input advanceDriveHead,  // prevents overrun when debugging, does not exist on a real Mac!
 	output reg newByteReady,
@@ -84,6 +85,8 @@ module floppy
 	input drive800k,
 	// the medium's own sidedness, from floppy_loader.v's mount-time sniff
 	input mediaSides,
+
+	input moof,            // the image is a MOOF bitstream: floppy_moof.v plays it
 	// spindle duty index 0..399 from rtl/disk_pwm_duty.v
 	input [8:0] disk_pwm,
 	output diskEject,
@@ -96,14 +99,15 @@ module floppy
 	input [7:0] dskReadData,
 
 	// floppy write path
-	input writeReq,        // pulse: CPU registered a new byte in the IWM write-data register
+	input writeReq,        // one-clk pulse: the IWM moved writeData into its shifter
 	input writeProtect,    // 1 = writes refused for this drive (OSD toggle ANDed with img_readonly)
-	output writeBusy,      // 1 = write buffer full, mac must wait (iwm.v inverts for _iwmBusy)
-	output writeUnderrun,  // 1 = an in-flight write byte was abandoned (iwm.v inverts for _writeUnderrun)
 	input  writeMode,      // IWM Q7: in write mode. Bounds a write for the format relay
+	input  writeCell,      // one-clk pulse per bit cell the IWM shifts out (MOOF)
+	input  writeBit,       // that cell's bit
 
 	output [21:0] dskWriteAddr,
 	output [15:0] dskWriteData,
+	output  [1:0] dskWriteDs,  // byte lanes: 2'b11 for sector images
 	output        dskWriteReq,
 	input         dskWriteAck,
 
@@ -149,6 +153,7 @@ module floppy
 	always @(posedge clk) if(cep && dskReadAckD) dskReadDataLatch <= dskReadData;
 		
 	wire [7:0] dskReadDataEnc;
+	wire [21:0] encReadAddr;
 	
 	reg old_newByteReady;
 	always @(posedge clk) old_newByteReady <= newByteReady;
@@ -175,7 +180,7 @@ module floppy
 		.image_800k(img800k),
 		.track   ( driveTrack ),
 
-		.addr    ( dskReadAddr ),
+		.addr    ( encReadAddr ),
 		.idata   ( dskReadDataLatch ),
 		.odata   ( dskReadDataEnc ),
 
@@ -204,18 +209,12 @@ module floppy
 
 	wire doubleSidedDisk = drive800k && img800k && (fmtSeen ? fmtDs : mediaSides);
 
-	// Write path. CPU bytes are paced at the read side's 16us byte time, then
-	// handed to floppy_track_decoder; a checksum-valid sector is drained to
-	// SDRAM by floppy_write_committer over the shared extra-slot-3 port.
-	// writeUnderrun is raised only for a byte abandoned by deselect.
-	reg        writeBusyReg;
-	reg [6:0]  writeByteTimer;
+	// Write path. iwm.v paces the bytes and owns the write handshake; each byte
+	// arrives as it enters the IWM's shifter and goes straight to
+	// floppy_track_decoder. A checksum-valid sector is drained to SDRAM by
+	// floppy_write_committer over the shared extra-slot-3 port.
 	reg [7:0]  pendingWriteByte;
-	reg        writeUnderrunReg;
 	reg        decReady;
-
-	assign writeBusy     = writeBusyReg;
-	assign writeUnderrun = writeUnderrunReg;
 
 	// Any disk change (OS eject or a fresh mount) resets the write path, so a
 	// half-decoded field cannot complete with the next image's bytes.
@@ -237,42 +236,21 @@ module floppy
 
 	always @(posedge clk or negedge _reset) begin
 		if (_reset == 1'b0) begin
-			writeBusyReg     <= 1'b0;
-			writeByteTimer   <= 7'd0;
 			pendingWriteByte <= 8'd0;
-			writeUnderrunReg <= 1'b0;
 			decReady         <= 1'b0;
 		end else if (writePathReset) begin
-			// abandon any in-flight write byte
-			writeBusyReg     <= 1'b0;
-			writeByteTimer   <= 7'd0;
 			decReady         <= 1'b0;
 		end else begin
-			decReady <= 1'b0; // default; pulsed for exactly one cep below
+			decReady <= 1'b0; // default; pulsed for one clk below
 
-			// byte pacing runs on the same clk8 cadence as diskDataByteTimer
-			if (cep && writeBusyReg) begin
-				if (_enable == 1'b1) begin
-					// drive deselected mid-byte: it never reached the media
-					writeBusyReg     <= 1'b0;
-					writeUnderrunReg <= 1'b1;
-				end else if (writeByteTimer == 7'd127) begin
-					writeBusyReg <= 1'b0;
-					decReady     <= 1'b1; // hand this byte to the decoder now
-				end else begin
-					writeByteTimer <= writeByteTimer + 1'b1;
-				end
-			end
-
-			// byte accepted when the IWM registers a write byte for this drive (cen and
-			// cep never coincide). insertDisk as well as CSTIN: CSTIN is only set by an
-			// OS eject and is not cleared by a remount
-			if (writeReq && _enable == 1'b0 && !writeProtect && !writeBusyReg &&
+			// insertDisk as well as CSTIN: CSTIN is only set by an OS eject and is
+			// not cleared by a remount
+			// a MOOF is written bit by bit by floppy_moof.v instead: sector
+			// commits here would land on the bitstream file
+			if (writeReq && _enable == 1'b0 && !writeProtect && !moof &&
 			    !driveRegs[`DRIVE_REG_CSTIN] && insertDisk) begin
 				pendingWriteByte <= writeData;
-				writeBusyReg     <= 1'b1;
-				writeByteTimer   <= 7'd0;
-				writeUnderrunReg <= 1'b0;
+				decReady         <= 1'b1;
 			end
 		end
 	end
@@ -280,7 +258,7 @@ module floppy
 	// the write as a whole, for the encoder's format relay; wrEnd is delayed
 	// two clocks so the encoder sees a mark before the end
 	reg  wrBusyPrev, wrEndD1;
-	wire wrBusy = (writeMode && _enable == 1'b0) || writeBusyReg;
+	wire wrBusy = writeMode && _enable == 1'b0;
 	always @(posedge clk or negedge _reset) begin
 		if (_reset == 1'b0) begin
 			wrBusyPrev <= 1'b0;
@@ -324,6 +302,14 @@ module floppy
 		.buf_data     ( wcBufData )
 	);
 
+	// slot-3 writers and commit taps, muxed below the committer
+	wire [21:0] wcWrAddr,   moofWrAddr;
+	wire [15:0] wcWrData,   moofWrData;
+	wire  [1:0]             moofWrDs;
+	wire        wcWrReq,    moofWrReq;
+	wire        wcCommitDone, moofCommitDone;
+	wire [21:0] wcCommitAddr, moofCommitAddr;
+
 	floppy_write_committer wc
 	(
 		.clk          ( clk ),
@@ -334,15 +320,24 @@ module floppy
 		.buf_addr     ( wcBufAddr ),
 		.buf_data     ( wcBufData ),
 
-		.wr_addr      ( dskWriteAddr ),
-		.wr_data      ( dskWriteData ),
-		.wr_req       ( dskWriteReq ),
-		.wr_ack       ( dskWriteAck ),
+		.wr_addr      ( wcWrAddr ),
+		.wr_data      ( wcWrData ),
+		.wr_req       ( wcWrReq ),
+		.wr_ack       ( dskWriteAck && !moof ),
 
 		.busy         (  ),
-		.done         ( dskCommitDone ),
-		.committed_addr ( dskCommitAddr )
+		.done         ( wcCommitDone ),
+		.committed_addr ( wcCommitAddr )
 	);
+
+	// the slot-3 write port and the SD commit tap: the sector committer for
+	// sector images, floppy_moof.v's byte writer for MOOF
+	assign dskWriteAddr  = moof ? moofWrAddr     : wcWrAddr;
+	assign dskWriteData  = moof ? moofWrData     : wcWrData;
+	assign dskWriteDs    = moof ? moofWrDs       : 2'b11;
+	assign dskWriteReq   = moof ? moofWrReq      : wcWrReq;
+	assign dskCommitDone = moof ? moofCommitDone : wcCommitDone;
+	assign dskCommitAddr = moof ? moofCommitAddr : wcCommitAddr;
 	
 	wire [3:0] driveReadAddr = {ca2,ca1,ca0,SEL};
 	
@@ -350,11 +345,13 @@ module floppy
 	// The CPU must poll for data at least this often, or else an overrun will occur.
 	reg [6:0] diskDataByteTimer; 
 	reg [7:0] diskImageData;	
+	reg       diskImageDataValid;
 	reg readyToAdvanceHead;
 	always @(posedge clk or negedge _reset) begin
 		if (_reset == 0) begin		
 			driveSide <= 0;
 			diskImageData <= 8'h00;
+			diskImageDataValid <= 1'b0;
 			diskDataIn <= 8'hFF;
 			diskDataByteTimer <= 0;
 			readyToAdvanceHead <= 1;
@@ -363,13 +360,14 @@ module floppy
 		else begin			
 			if(cep) begin
 			// at time 0, latch a new byte and advance the drive head
-			if (diskDataByteTimer == 0 && readyToAdvanceHead && diskImageData != 0) begin
+			if (diskDataByteTimer == 0 && readyToAdvanceHead && diskImageDataValid) begin
 				diskDataIn <= diskImageData;
 				newByteReady <= 1;
 				diskDataByteTimer <= 1;  // make timer run again
 
 				// clear diskImageData after it's used, so we can tell when we get a new one from the disk	
 				diskImageData <= 0;
+				diskImageDataValid <= 1'b0;
 
 				// for debugging, don't advance the head until the IWM says it's ready
 				readyToAdvanceHead <= 1'b1; // TEMP: treat IWM as always ready
@@ -386,6 +384,7 @@ module floppy
 				if (dskReadAck) begin
 					// whenever ACK is received, store the data from the current diskImageAddr 
 					diskImageData <= dskReadDataEnc;  // xyz
+					diskImageDataValid <= 1'b1;
  				end
 
 				if (advanceDriveHead) begin
@@ -403,6 +402,99 @@ module floppy
 		end
 	end
 	end
+
+	// The IWM sees flux transitions, not a byte-ready strobe. The sector-image
+	// path supplies one encoded byte every 128 clk8 enables (16 us); serialize
+	// it into 2 us cells and emit a 0.5 us pulse for each one bit. A MOOF player
+	// can later drive this transition interface with its own timing.
+	reg [7:0] transitionShift;
+	reg [2:0] transitionBit;
+	reg [3:0] transitionCell;
+	reg [2:0] transitionPulseCount;
+	reg       transitionActive;
+	reg       serTransition;
+	always @(posedge clk or negedge _reset) begin
+		if (!_reset) begin
+			transitionShift      <= 8'd0;
+			transitionBit        <= 3'd0;
+			transitionCell       <= 4'd0;
+			transitionPulseCount <= 3'd0;
+			transitionActive     <= 1'b0;
+			serTransition        <= 1'b0;
+		end else if (writePathReset) begin
+			transitionShift      <= 8'd0;
+			transitionBit        <= 3'd0;
+			transitionCell       <= 4'd0;
+			transitionPulseCount <= 3'd0;
+			transitionActive     <= 1'b0;
+			serTransition        <= 1'b0;
+		end else if (cep) begin
+			serTransition <= 1'b0;
+			if (transitionPulseCount != 0) begin
+				serTransition        <= 1'b1;
+				transitionPulseCount <= transitionPulseCount - 3'd1;
+			end
+
+			if (newByteReady) begin
+				transitionShift  <= diskDataIn;
+				transitionBit    <= 3'd0;
+				transitionCell   <= 4'd0;
+				transitionActive <= 1'b1;
+			end else if (transitionActive) begin
+				if (transitionCell == 4'd0) begin
+					if (transitionShift[7]) begin
+						serTransition        <= 1'b1;
+						transitionPulseCount <= 3'd3;
+					end
+					transitionShift <= {transitionShift[6:0], 1'b0};
+					if (transitionBit == 3'd7)
+						transitionActive <= 1'b0;
+					else
+						transitionBit <= transitionBit + 3'd1;
+				end
+				transitionCell <= transitionCell + 4'd1;
+			end
+		end
+	end
+
+	// MOOF playback: owns the SDRAM read port and the transition line while a
+	// MOOF image is in. The disk turns while the motor is on.
+	wire [21:0] moofReadAddr;
+	wire        moofTransition;
+
+	floppy_moof moofPlayer
+	(
+		.clk        ( clk ),
+		.cep        ( cep ),
+		.rst        ( !_reset || writePathReset ),
+
+		.active     ( moof && insertDisk && !driveRegs[`DRIVE_REG_CSTIN] ),
+		.spinning   ( !driveRegs[`DRIVE_REG_MOTORON] ),
+		.track      ( driveTrack ),
+		.side       ( driveSide ),
+
+		.addr       ( moofReadAddr ),
+		.rdAck      ( dskReadAckD ),
+		.rdData     ( dskReadData ),
+
+		.transition ( moofTransition ),
+
+		.writing    ( writeMode && !_enable && !writeProtect ),
+		.wrCell     ( writeCell ),
+		.wrBit      ( writeBit ),
+
+		.wrAddr     ( moofWrAddr ),
+		.wrData     ( moofWrData ),
+		.wrDs       ( moofWrDs ),
+		.wrReq      ( moofWrReq ),
+		.wrAck      ( dskWriteAck && moof ),
+
+		.commitDone ( moofCommitDone ),
+		.commitAddr ( moofCommitAddr )
+	);
+
+	assign dskReadAddr    = moof ? moofReadAddr   : encReadAddr;
+	assign readTransition = moof ? moofTransition : serTransition;
 
 	// create a signal on the falling edge of lstrb
 	reg lstrbPrev;
