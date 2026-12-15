@@ -61,8 +61,8 @@ video_freak video_freak
 localparam CONF_STR = {
 	"MACPLUS;UART115200;",
 	"-;",
-	"S2,DSKIM*DC4,Mount Pri Floppy;",
-	"S3,DSKIM*DC4,Mount Sec Floppy;",
+	"S2,DSKIM*DC*,Mount Pri Floppy;",
+	"S3,DSKIM*DC*,Mount Sec Floppy;",
 	"-;",
 	"D0SC0,IMGVHD,Mount SCSI-6;",
 	"D0SC1,IMGVHD,Mount SCSI-5;",
