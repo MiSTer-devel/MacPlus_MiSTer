@@ -60,10 +60,6 @@ video_freak video_freak
 `include "build_id.v" 
 localparam CONF_STR = {
 	"MACPLUS;UART115200;",
-	// Laid out like MacLC.sv's menu: media first, then the machine, then
-	// pages for settings changed rarely, then Apply and reset. The pages
-	// only regroup items; no status bit moved, so saved settings carry
-	// over without a config version bump.
 	"-;",
 	"S2,DSKIM*DC*MO*,Internal floppy;",
 	"S3,DSKIM*DC*MO*,External floppy;",
@@ -72,9 +68,6 @@ localparam CONF_STR = {
 	// D0: greyed out on a model with no SCSI bus (status_menumask bit 0)
 	"D0SC0,IMGVHDHDA,HDD (SCSI ID 6);",
 	"D0SC1,IMGVHDHDA,HDD (SCSI ID 5);",
-	// CUE/BIN/CHD/TOAST are flattened host-side by Main_MiSTer's support/mac
-	// to 2048-byte sectors; audio tracks are played by rtl/cd_audio.sv. The
-	// extension list must match MacLC.sv's.
 	"D0SC4,ISOTO*CUEBINCHD,CD-ROM (SCSI ID 3);",
 	// Apple HD20 on the external floppy port, a hard disk image like SCSI
 	"SC5,IMGVHDHDA,HD20;",
@@ -101,7 +94,6 @@ localparam CONF_STR = {
 	"P2,Advanced;",
 	"P2-;",
 	// the 256 PRAM bytes, kept across core loads (PRAM image block below);
-	// the same .NVR entry as MacLC.sv's
 	"P2SC6,NVR,PRAM image;",
 	// bit 20 has never been used: a momentary option on a bit an old saved
 	// config left set would fire at every core load
@@ -111,7 +103,7 @@ localparam CONF_STR = {
 	"P2-;",
 	// host mouse counts per Mac count: the Plus counts 180/inch, so cpi/180
 	// is pixel-exact
-	"P2OMP,Mouse Speed,8,1,2,3,4,5,6,7,9,10,11,12,13,14,15,16;",
+	"P2OMP,Mouse Speed,8,9,10,11,12,13,14,15,16,1,2,3,4,5,6,7;",
 	"-;",
 
 	//"OA,Serial,Off,On;",
@@ -131,21 +123,21 @@ reg [4:0] mouse_div;
 always @(*) begin
 	case (status[25:22])
 		4'd0:  mouse_div = 5'd8;   // default: pixel-exact for a ~1440 cpi mouse
-		4'd1:  mouse_div = 5'd1;
-		4'd2:  mouse_div = 5'd2;
-		4'd3:  mouse_div = 5'd3;
-		4'd4:  mouse_div = 5'd4;
-		4'd5:  mouse_div = 5'd5;
-		4'd6:  mouse_div = 5'd6;
-		4'd7:  mouse_div = 5'd7;
-		4'd8:  mouse_div = 5'd9;
-		4'd9:  mouse_div = 5'd10;
-		4'd10: mouse_div = 5'd11;
-		4'd11: mouse_div = 5'd12;
-		4'd12: mouse_div = 5'd13;
-		4'd13: mouse_div = 5'd14;
-		4'd14: mouse_div = 5'd15;
-		4'd15: mouse_div = 5'd16;
+		4'd1:  mouse_div = 5'd9;
+		4'd2:  mouse_div = 5'd10;
+		4'd3:  mouse_div = 5'd11;
+		4'd4:  mouse_div = 5'd12;
+		4'd5:  mouse_div = 5'd13;
+		4'd6:  mouse_div = 5'd14;
+		4'd7:  mouse_div = 5'd15;
+		4'd8:  mouse_div = 5'd16;
+		4'd9:  mouse_div = 5'd1;
+		4'd10: mouse_div = 5'd2;
+		4'd11: mouse_div = 5'd3;
+		4'd12: mouse_div = 5'd4;
+		4'd13: mouse_div = 5'd5;
+		4'd14: mouse_div = 5'd6;
+		4'd15: mouse_div = 5'd7;
 	endcase
 end
 
