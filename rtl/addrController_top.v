@@ -11,7 +11,7 @@ module addrController_top(
 
 	// system config:
 	input turbo,               // 0 = normal, 1 = faster
-	input [1:0] configROMSize,  // 0 = 64K ROM, 1 = 128K ROM, 2 = 256K ROM
+	input [1:0] configROMSize,  // 0 = 64K ROM, 1 = 128K ROM, 2 = 256K ROM, 3 = 1 MiB ROM-inator
 	input scsiPresent,          // 1 = machine has a SCSI bus; see rtl/mac_model.v
 	input [1:0] configRAMSize,	// 0 = 128K, 1 = 512K, 2 = 1MB, 3 = 4MB RAM
 
@@ -192,7 +192,7 @@ module addrController_top(
 	                     rom_access && configROMSize != 2'b11 ? 1'b0 : // force A18 to 0 for 64K/128K/256K ROM access
 									addrMux[18]; 
 	assign macAddr[19] = ram_access && configRAMSize[1] == 1'b0 ? 1'b0 : // force A19 to 0 for 128K or 512K RAM access
-									rom_access ? 1'b0 : 								   // force A19 to 0 for ROM access
+									rom_access && configROMSize != 2'b11 ? 1'b0 : // only ROM-inator uses A19
 									addrMux[19]; 
 	assign macAddr[20] = ram_access && configRAMSize != 2'b11 ? 1'b0 :   // force A20 to 0 for all but 4MB RAM access
 									rom_access ? 1'b0 : 								   // force A20 to 0 for ROM access

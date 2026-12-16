@@ -118,7 +118,7 @@ module addrDecoder(
 				end
 			end
 			4'b0100: begin //40 0000 - 4F FFFF
-				// no SCSI: ROM mirrors at A17 = 1, which is what the Plus ROM tests
+				// SE and ROM-inator decode A17. Stock Plus leaves a hole for its SCSI probe.
 				if(configROMSize[1] || address[17] == 1'b0 || !scsiPresent)
 					selectROM = !_cpuAS;
 				selectSEOverlay = !_cpuAS;
@@ -134,7 +134,7 @@ module addrDecoder(
 			4'b10?1:
 				selectSCC = !_cpuAS;
 			4'b1100: // C0 000 - CF FFF
-				if (!configROMSize[1])
+				if (configROMSize != 2'b10) // only SE lacks the Plus IWM mirror
 					selectIWM = !_cpuAS;
 			4'b1101:
 				selectIWM = !_cpuAS;
