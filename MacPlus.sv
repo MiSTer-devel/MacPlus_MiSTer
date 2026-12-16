@@ -61,39 +61,55 @@ video_freak video_freak
 localparam CONF_STR = {
 	"MACPLUS;UART115200;",
 	"-;",
-	"S2,DSKIM*DC*MO*,Mount Pri Floppy;",
-	"S3,DSKIM*DC*MO*,Mount Sec Floppy;",
-	"-;",
-	"D0SC0,IMGVHDHDA,Mount SCSI-6;",
-	"D0SC1,IMGVHDHDA,Mount SCSI-5;",
-	"-;",
-	// CD-ROM (SCSI ID 3): CUE/BIN/CHD/TOAST are flattened host-side by
-	// Main_MiSTer's support/mac to 2048-byte sectors; audio tracks are played
-	// by rtl/cd_audio.sv. The extension list must match MacLC.sv's.
-	// D0: greyed out on a model with no SCSI bus (status_menumask bit 0)
-	"D0SC4,ISOTO*CUEBINCHD,Mount CD-ROM;",
-	// Apple HD20 on the external floppy port, a hard disk image like SCSI
-	"SC5,IMGVHDHDA,Mount HD20;",
-	"D0OI,CD-ROM Drive,Enabled,Disabled;",
-	// index 0 = Full: `status` defaults to zero. Independent of the Mac's own
-	// volume, as the drive's knob was
-	"D0OFG,CD Volume,Full,3/4,1/2,Off;",
-	"-;",
-	"O78,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
-	"-;",
-	// three bits for five models; layout change, hence the config version bump
-	"O13,Model,Plus,SE,512K,128K,512Ke;",
-	"O5,Speed,8MHz,16MHz;",
+	"S2,DSKIM*DC*MO*,Internal floppy;",
+	"S3,DSKIM*DC*MO*,External floppy;",
 	"O6,Floppy Write,Off,On;",
-	// host mouse counts per Mac count: the Plus counts 180/inch, so cpi/180 is pixel-exact
-	"OMP,Mouse Speed,8,1,2,3,4,5,6,7,9,10,11,12,13,14,15,16;",
+	"-;",
+	// D0: greyed out on a model with no SCSI bus (status_menumask bit 0)
+	"D0SC0,IMGVHDHDA,HDD (SCSI ID 6);",
+	"D0SC1,IMGVHDHDA,HDD (SCSI ID 5);",
+	"D0SC4,ISOTO*CUEBINCHD,CD-ROM (SCSI ID 3);",
+	// Apple HD20 on the external floppy port, a hard disk image like SCSI
+	"SC5,IMGVHDHDA,HD20;",
+	"-;",
+	// three bits for five models. Model, CPU and Memory wait for Apply and
+	// reset; Speed applies live
+	"O13,Model,Plus,SE,512K,128K,512Ke;",
 	"ODE,CPU,68000,68010,68020;",
 	"D1O4,Memory,1MB,4MB;",
+	"O5,Speed,8MHz,16MHz;",
 	"-;",
+
+	// Each page's items follow its header: with all pages expanded, Main
+	// lists items in CONF_STR order.
+	"P1,Audio & Video;",
+	"P1-;",
+	"P1O78,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P1OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+	"P1-;",
+	// index 0 = Full: `status` defaults to zero. Independent of the Mac's own
+	// volume, as the drive's knob was
+	"D0P1OFG,CD Volume,Full,3/4,1/2,Off;",
+
+	"P2,Advanced;",
+	"P2-;",
+	// the 256 PRAM bytes, kept across core loads (PRAM image block below);
+	"P2SC6,NVR,PRAM image;",
+	// bit 20 has never been used: a momentary option on a bit an old saved
+	// config left set would fire at every core load
+	"P2RK,Clear PRAM and reset;",
+	"P2-;",
+	"D0P2OI,CD-ROM drive,Enabled,Disabled;",
+	"P2-;",
+	// host mouse counts per Mac count: the Plus counts 180/inch, so cpi/180
+	// is pixel-exact
+	"P2OMP,Mouse Speed,8,9,10,11,12,13,14,15,16,1,2,3,4,5,6,7;",
+	"-;",
+
 	//"OA,Serial,Off,On;",
-	//"-;",
-	"R0,Reset & Apply CPU+Memory;",
+	// shown while a setting waits for the reset (status_menumask bit 2)
+	"h2-,Changes pending;",
+	"R0,Apply and reset;",
 	"v,1;", // [optional] config version 0-99.
 	        // If CONF_STR options are changed in incompatible way, then change version number too,
 			// so all options will get default values on first start.
@@ -107,21 +123,21 @@ reg [4:0] mouse_div;
 always @(*) begin
 	case (status[25:22])
 		4'd0:  mouse_div = 5'd8;   // default: pixel-exact for a ~1440 cpi mouse
-		4'd1:  mouse_div = 5'd1;
-		4'd2:  mouse_div = 5'd2;
-		4'd3:  mouse_div = 5'd3;
-		4'd4:  mouse_div = 5'd4;
-		4'd5:  mouse_div = 5'd5;
-		4'd6:  mouse_div = 5'd6;
-		4'd7:  mouse_div = 5'd7;
-		4'd8:  mouse_div = 5'd9;
-		4'd9:  mouse_div = 5'd10;
-		4'd10: mouse_div = 5'd11;
-		4'd11: mouse_div = 5'd12;
-		4'd12: mouse_div = 5'd13;
-		4'd13: mouse_div = 5'd14;
-		4'd14: mouse_div = 5'd15;
-		4'd15: mouse_div = 5'd16;
+		4'd1:  mouse_div = 5'd9;
+		4'd2:  mouse_div = 5'd10;
+		4'd3:  mouse_div = 5'd11;
+		4'd4:  mouse_div = 5'd12;
+		4'd5:  mouse_div = 5'd13;
+		4'd6:  mouse_div = 5'd14;
+		4'd7:  mouse_div = 5'd15;
+		4'd8:  mouse_div = 5'd16;
+		4'd9:  mouse_div = 5'd1;
+		4'd10: mouse_div = 5'd2;
+		4'd11: mouse_div = 5'd3;
+		4'd12: mouse_div = 5'd4;
+		4'd13: mouse_div = 5'd5;
+		4'd14: mouse_div = 5'd6;
+		4'd15: mouse_div = 5'd7;
 	endcase
 end
 
@@ -144,13 +160,14 @@ pll pll
 reg       status_mem;
 reg [1:0] status_cpu;
 reg [2:0] status_model;
+wire      pram_hold;   // a PRAM image load holds the Mac in reset
 reg       n_reset = 0;
 always @(posedge clk_sys) begin
 	reg [15:0] rst_cnt;
 
 	if (clk8_en_p) begin
 		// various sources can reset the mac
-		if(~pll_locked || status[0] || buttons[1] || RESET || ~_cpuReset_o) begin
+		if(~pll_locked || status[0] || buttons[1] || RESET || ~_cpuReset_o || pram_hold) begin
 			rst_cnt <= '1;
 			n_reset <= 0;
 		end
@@ -172,8 +189,10 @@ end
 // (the ncr5380's device order, not the hps_io slot order; see below)
 localparam SCSI_DEVS   = 3;
 localparam SCSI_CD_DEV = 2;
-// VDNUM: slots 0/1 SCSI disks, 2/3 floppies, 4 CD-ROM, 5 the HD20
-localparam VDNUM = 6;
+// VDNUM: slots 0/1 SCSI disks, 2/3 floppies, 4 CD-ROM, 5 the HD20,
+// 6 the PRAM image. Slot 7 must stay empty: Main's mount notice uses
+// bit 7 as the read-only flag (see MacLC.sv).
+localparam VDNUM = 7;
 
 // the status register is controlled by the on screen display (OSD)
 wire [31:0] status;
@@ -369,8 +388,225 @@ mac_model mac_model_menu
 	.ramSoldered   ( menu_ramSoldered  )
 );
 
+/////////////////////////////  PRAM image  /////////////////////////////
+// PRAM persistence, after MacLC.sv. Sector 0 of a .NVR image on slot 6
+// holds the 256 XPRAM bytes (the rest of the 512-byte sector is padding).
+//   load: when the image mounts. The Mac is held in reset until the load
+//         ends, so it boots on the loaded PRAM; an image auto-mounted at
+//         core start after the Mac is already up restarts it once.
+//   OSD mount while the Mac runs: waits for the next reset, with Changes
+//         pending shown meanwhile. The running Mac's PRAM is not saved
+//         into the newly mounted file.
+//   save: about 2 s after the Mac's last PRAM write, and when the OSD
+//         opens.
+//   clear (OSD): zero PRAM and the image, then restart the Mac, which
+//         finds no $A8 validity byte (nor 'NuMc' in XPRAM) and writes
+//         its defaults. The Mac stays in reset until the zeros are saved.
+// The sector streams straight to and from the RTC's second RAM port, so
+// there is no staging buffer.
+
+localparam VD_PRAM = 6;
+
+wire       pram_ack = sd_ack[VD_PRAM];
+reg        pram_sd_rd = 0, pram_sd_wr = 0;
+assign     sd_lba[VD_PRAM] = 0;
+
+// RTC host port. A load writes each received word as two bytes on
+// consecutive clocks; otherwise the port alternates between the two bytes
+// of the word at sd_buff_addr, so sd_buff_din follows the address within
+// three clocks (hps_io holds it far longer between words).
+reg        pram_ld_we = 0, pram_ld_hi = 0;
+reg  [7:0] pram_ld_addr, pram_ld_data, pram_ld_next;
+reg        pram_rd_ph = 0, pram_rd_ph_d = 0;
+reg  [7:0] pram_rd_lo, pram_rd_hi;
+wire [7:0] pram_host_dout;
+wire       pram_guest_wr;
+wire [7:0] pram_host_addr = pram_ld_we ? pram_ld_addr : {sd_buff_addr[6:0], pram_rd_ph};
+assign     sd_buff_din[VD_PRAM] = {pram_rd_hi, pram_rd_lo};
+
+localparam [2:0] P_IDLE = 0, P_LD_RD = 1, P_LD_KICK = 2, P_LD_DAT = 3,
+                 P_SV_WR = 4, P_SV_DAT = 5, P_CLR = 6;
+reg  [2:0] pram_st = P_IDLE;
+reg        pram_ena = 0;            // a loaded image takes saves
+reg        pram_dirty = 0;          // the Mac wrote PRAM since the last save
+reg        pram_load_pending = 0, pram_save_pending = 0;
+reg        pram_mount_deferred = 0; // OSD mount waiting for the next reset
+reg        pram_clr_pending = 0, pram_clearing = 0, old_clr = 0;
+reg  [7:0] pram_cnt;
+reg        old_pack = 0, old_osd = 0, old_pmnt = 0;
+reg [25:0] pram_settle = 0;         // save timer, restarts on every write
+reg [24:0] osd_recent = 0;          // OSD open, or closed under ~1 s ago
+reg [24:0] pram_wd = 0;             // ~1 s watchdog per SD request
+reg  [1:0] pram_try = 0;
+
+assign pram_hold = pram_load_pending | pram_clr_pending | pram_clearing |
+                   (pram_st == P_LD_RD) |
+                   (pram_st == P_LD_KICK) | (pram_st == P_LD_DAT);
+
+always @(posedge clk_sys) begin
+	old_pack <= pram_ack;
+	old_osd  <= OSD_STATUS;
+	old_pmnt <= img_mounted[VD_PRAM];
+	old_clr  <= status[20];
+	if (status[20] && !old_clr) pram_clr_pending <= 1;
+
+	// read side of the host port
+	pram_rd_ph   <= ~pram_rd_ph;
+	pram_rd_ph_d <= pram_rd_ph;
+	if (pram_rd_ph_d) pram_rd_hi <= pram_host_dout;
+	else              pram_rd_lo <= pram_host_dout;
+
+	// load side: low byte on the strobe, high byte the clock after
+	pram_ld_we <= 0;
+	if ((pram_st == P_LD_RD || pram_st == P_LD_DAT) && pram_ack && sd_buff_wr &&
+	    sd_buff_addr < 13'd128) begin
+		pram_ld_we   <= 1;
+		pram_ld_addr <= {sd_buff_addr[6:0], 1'b0};
+		pram_ld_data <= sd_buff_dout[7:0];
+		pram_ld_next <= sd_buff_dout[15:8];
+		pram_ld_hi   <= 1;
+	end
+	else if (pram_ld_hi) begin
+		pram_ld_we   <= 1;
+		pram_ld_addr <= {pram_ld_addr[7:1], 1'b1};
+		pram_ld_data <= pram_ld_next;
+		pram_ld_hi   <= 0;
+	end
+
+	// A file picked in the OSD shows up just after the OSD closes, hence
+	// osd_recent.
+	if (OSD_STATUS)      osd_recent <= '1;
+	else if (osd_recent) osd_recent <= osd_recent - 1'd1;
+
+	if (pram_guest_wr) begin
+		pram_dirty  <= 1;
+		pram_settle <= 26'd62_668_800;      // 2 s of clk_sys
+	end
+	else if (pram_settle) begin
+		pram_settle <= pram_settle - 1'd1;
+		if (pram_settle == 1) pram_save_pending <= 1;
+	end
+	if (OSD_STATUS && !old_osd) pram_save_pending <= 1;
+
+	if (img_mounted[VD_PRAM] && !old_pmnt) begin
+		pram_ena <= 0;
+		pram_mount_deferred <= 0;
+		pram_save_pending <= 0;
+		if (img_size != 0) begin
+			if (OSD_STATUS || osd_recent) pram_mount_deferred <= 1;
+			else                          pram_load_pending <= 1;
+		end
+	end
+	else if (pram_mount_deferred && !n_reset) begin
+		pram_mount_deferred <= 0;
+		pram_load_pending <= 1;
+	end
+
+	case (pram_st)
+	P_IDLE: begin
+		pram_clearing <= 0;
+		if (pram_clr_pending) begin
+			pram_clr_pending <= 0;
+			pram_clearing <= 1;
+			pram_cnt <= 0;
+			pram_st <= P_CLR;
+		end
+		else if (pram_load_pending) begin
+			pram_load_pending <= 0;
+			pram_sd_rd <= 1;
+			pram_wd <= 0;
+			pram_try <= 0;
+			pram_st <= P_LD_RD;
+		end
+		else if (pram_save_pending) begin
+			pram_save_pending <= 0;
+			if (pram_ena && pram_dirty) begin
+				pram_dirty <= 0;            // writes during the save re-dirty
+				pram_sd_wr <= 1;
+				pram_wd <= 0;
+				pram_st <= P_SV_WR;
+			end
+		end
+	end
+
+	P_CLR: begin
+		pram_ld_we   <= 1;
+		pram_ld_addr <= pram_cnt;
+		pram_ld_data <= 0;
+		pram_cnt <= pram_cnt + 1'd1;
+		if (&pram_cnt) begin
+			if (pram_ena) begin
+				pram_dirty <= 0;
+				pram_sd_wr <= 1;
+				pram_wd <= 0;
+				pram_st <= P_SV_WR;
+			end
+			else pram_st <= P_IDLE;
+		end
+	end
+
+	// The HPS is busiest at core start (ROM, every slot mounting): re-kick
+	// an unanswered read up to three times, then boot without the image.
+	P_LD_RD:
+		if (pram_ack) begin
+			pram_sd_rd <= 0;
+			pram_wd <= 0;
+			pram_st <= P_LD_DAT;
+		end
+		else if (&pram_wd) begin
+			pram_sd_rd <= 0;
+			pram_wd <= 0;
+			if (pram_try == 3) pram_st <= P_IDLE;
+			else begin
+				pram_try <= pram_try + 1'd1;
+				pram_st <= P_LD_KICK;
+			end
+		end
+		else pram_wd <= pram_wd + 1'd1;
+	P_LD_KICK: begin
+		pram_sd_rd <= 1;
+		pram_st <= P_LD_RD;
+	end
+	P_LD_DAT:
+		if (old_pack && !pram_ack) begin
+			pram_ena <= 1;
+			pram_dirty <= 0;
+			pram_st <= P_IDLE;
+		end
+		else if (&pram_wd) pram_st <= P_IDLE;
+		else pram_wd <= pram_wd + 1'd1;
+
+	P_SV_WR:
+		if (pram_ack) begin
+			pram_sd_wr <= 0;
+			pram_wd <= 0;
+			pram_st <= P_SV_DAT;
+		end
+		else if (&pram_wd) begin
+			pram_sd_wr <= 0;
+			pram_dirty <= 1;                // retry on the next trigger
+			pram_st <= P_IDLE;
+		end
+		else pram_wd <= pram_wd + 1'd1;
+	P_SV_DAT:
+		if (old_pack && !pram_ack) pram_st <= P_IDLE;
+		else if (&pram_wd) pram_st <= P_IDLE;
+		else pram_wd <= pram_wd + 1'd1;
+
+	default: pram_st <= P_IDLE;
+	endcase
+end
+
 // Bit set = item unavailable, which is what uppercase D reads as.
-assign status_menumask = {14'd0, menu_ramSoldered, ~menu_scsiPresent};
+// Model, CPU and Memory wait for reset; bit 2 shows "Changes pending" until
+// the reset latches them, or loads a PRAM image mounted from the OSD.
+// Speed, CD and the other options apply live.
+wire osd_pending = (status[3:1]   != status_model) |
+                   (status[14:13] != status_cpu)   |
+                   (status[4]     != status_mem)   |
+                   pram_mount_deferred;
+
+assign status_menumask = {13'd0, osd_pending, menu_ramSoldered, ~menu_scsiPresent};
 			  
 //
 // Serial Ports
@@ -772,6 +1008,11 @@ dataController_top #(.SCSI_DEVS(SCSI_DEVS), .SCSI_CD_DEV(SCSI_CD_DEV)) dc0
 
 	// rtc unix ticks
 	.timestamp(TIMESTAMP),
+	.pram_host_we(pram_ld_we),
+	.pram_host_addr(pram_host_addr),
+	.pram_host_din(pram_ld_data),
+	.pram_host_dout(pram_host_dout),
+	.pram_guest_wr(pram_guest_wr),
 
 	// video
 	._hblank(_hblank),
@@ -859,8 +1100,8 @@ dataController_top #(.SCSI_DEVS(SCSI_DEVS), .SCSI_CD_DEV(SCSI_CD_DEV)) dc0
 // HD20 requests are combined into the full VDNUM vectors here.
 wire ldr_int_sd_rd, ldr_ext_sd_rd;
 wire wr_int_sd_wr,  wr_ext_sd_wr;
-assign sd_rd = {dcd_sd_rd, scsi_sd_rd[SCSI_CD_DEV], ldr_ext_sd_rd, ldr_int_sd_rd, scsi_sd_rd[1:0]};
-assign sd_wr = {dcd_sd_wr, scsi_sd_wr[SCSI_CD_DEV], wr_ext_sd_wr, wr_int_sd_wr, scsi_sd_wr[1:0]};
+assign sd_rd = {pram_sd_rd, dcd_sd_rd, scsi_sd_rd[SCSI_CD_DEV], ldr_ext_sd_rd, ldr_int_sd_rd, scsi_sd_rd[1:0]};
+assign sd_wr = {pram_sd_wr, dcd_sd_wr, scsi_sd_wr[SCSI_CD_DEV], wr_ext_sd_wr, wr_int_sd_wr, scsi_sd_wr[1:0]};
 
 // sd_lba is shared per slot: the loader's while it is busy, else the writer's
 wire [31:0] ldr_int_sd_lba, ldr_ext_sd_lba;
