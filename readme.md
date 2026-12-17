@@ -27,6 +27,12 @@ The "Model" entry in the on-screen display selects Plus, SE, 512K, 128K or 512Ke
 
 The "Memory" option applies to the Plus and SE only; the SCSI, CD-ROM and CD Volume entries are greyed out on models without a SCSI bus. The 128K and 512K have a single-sided drive and a ROM that predates HFS, so their disks must be 400K MFS images.
 
+## Alternate ROMs
+
+"Load ROM" under Advanced resets the selected model with a combined ROM or BIN file. Changing models drops the override. The Plus, 512Ke, 512K and 128K accept 64 KiB or 128 KiB images and complete 1 MiB ROM-inator images. The SE accepts 256 KiB. An incompatible override leaves the stock slot selected.
+
+For split EPROM dumps, interleave high then low bytes. The ROM-inator maps read-only at `$400000–$4FFFFF`. A ROM swap leaves RAM, drives and SCSI hardware unchanged.
+
 ## Floppy disk support
 
 Internal and external floppy disk drives are both supported. They are the "Internal floppy" and "External floppy" entries in the OSD.

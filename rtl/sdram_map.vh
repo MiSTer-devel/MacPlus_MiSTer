@@ -11,7 +11,8 @@
 // Floppy image staging.
 `define SDRAM_DISK_BASE    25'h0200000
 
-// Boot ROMs: four 512KB slots, boot0..boot3, slot N at N * 512KB.
+// Boot ROMs: four 512KB slots, boot0..boot3, slot N at N * 512KB, then the
+// 1MB Load ROM slot.
 `define SDRAM_ROM_BASE     25'h0400000
 
 // Byte offsets of each floppy image within the disk region; word = base+off/2.

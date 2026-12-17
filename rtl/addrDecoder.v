@@ -134,7 +134,7 @@ module addrDecoder(
 			4'b10?1:
 				selectSCC = !_cpuAS;
 			4'b1100: // C0 000 - CF FFF
-				if (!configROMSize[1])
+				if (configROMSize != 2'b10)
 					selectIWM = !_cpuAS;
 			4'b1101:
 				selectIWM = !_cpuAS;
