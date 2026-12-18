@@ -69,7 +69,7 @@ module dcd
 	// CPU speed, for dcd_link's byte pacing
 	input         turbo,
 
-	// a DCD image is mounted; iwm.v steers the external port by this
+	// a DCD image is mounted; used to route the external drive port
 	output        present
 );
 

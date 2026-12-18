@@ -36,7 +36,7 @@ module dcd_link
 
 	input         _reset,
 
-	// phase lines; PH3 (the chain select) is handled in iwm.v
+	// phase lines; PH3 is handled by the external drive routing
 	input         ca0,
 	input         ca1,
 	input         ca2,

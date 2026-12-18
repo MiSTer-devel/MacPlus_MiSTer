@@ -32,6 +32,7 @@ module floppy_sd_writer #(
 
 	// commit notice from floppy_write_committer, via floppy.v/iwm.v/
 	// dataController_top.sv's dskCommit* ports
+	output            commit_ready,
 	input             commit_done,
 	input      [21:0] commit_addr,  // image byte offset of sector byte 0
 
@@ -39,7 +40,7 @@ module floppy_sd_writer #(
 	input             loader_busy,  // don't touch the slot or the image while floppy_loader owns them
 
 	// image length in 512-byte blocks; a commit at or beyond it is dropped
-	input      [12:0] size_blocks,
+	input      [13:0] size_blocks,
 
 	// extra-slot-3 read port: hold fetch_req with fetch_addr stable until
 	// the one-clock fetch_ack, on which fetch_data is that word of the image
@@ -69,6 +70,7 @@ module floppy_sd_writer #(
 
 	wire accept = commit_done && !readonly;
 	wire push   = accept && !full;
+assign commit_ready = !full && !readonly && !loader_busy && !img_mounted;
 
 	always @(posedge clk) begin
 		if (push) q_mem[wr_ptr[QDEPTH_BITS-1:0]] <= commit_addr[21:9];
@@ -105,7 +107,7 @@ module floppy_sd_writer #(
 	reg [ACK_TIMEOUT_BITS-1:0] ackTimer;
 	wire ackTimeout = &ackTimer;
 
-	wire lba_in_range = (size_blocks != 13'd0) && (q_head < size_blocks);
+	wire lba_in_range = (size_blocks != 14'd0) && (q_head < size_blocks);
 
 	assign busy = (pstate != P_IDLE) || !empty;
 

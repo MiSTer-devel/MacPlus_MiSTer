@@ -94,6 +94,15 @@ module dataController_top(
 	input drive800k,        // drive mechanism: see floppy.v's port comment
 	input [1:0] mediaSides, // what the medium said at mount: see floppy.v
 	input [1:0] moof,       // the image is a MOOF bitstream: see floppy_moof.v
+	input seFDHD,
+	input fdhdDualInternal,
+	input fdhdUpper800k,
+	input [45:0] diskMoofBytes,
+	input [1:0] fdhdImageLoaded,
+	input [45:0] diskMoofPeriod,
+	input [1:0] diskCommitReady,
+	input [1:0] diskMFM,
+	input [1:0] diskHD,
 	output [1:0] diskEject,
 	output [1:0] diskMotor,
 	output [1:0] diskAct,
@@ -230,7 +239,17 @@ module dataController_top(
 	wire SEL;
 	wire _viaIrq, _sccIrq, sccWReq;
 	wire [15:0] viaDataOut;
-	wire [15:0] iwmDataOut;
+	wire [15:0] iwmDataOut, fdhdDataOut;
+	wire [1:0] iwmEject, iwmMotor, iwmAct;
+	wire [1:0] fdhdEject, fdhdMotor, fdhdAct;
+	wire [21:0] iwmReadAddrInt, iwmReadAddrExt;
+	wire [21:0] fdhdReadAddrInt, fdhdReadAddrExt;
+
+	assign diskEject = seFDHD ? fdhdEject : iwmEject;
+	assign diskMotor = seFDHD ? fdhdMotor : iwmMotor;
+	assign diskAct = seFDHD ? fdhdAct : iwmAct;
+	assign dskReadAddrInt = seFDHD ? fdhdReadAddrInt : iwmReadAddrInt;
+	assign dskReadAddrExt = seFDHD ? fdhdReadAddrExt : iwmReadAddrExt;
 	wire [7:0] sccDataOut;
 	wire [7:0] scsiDataOut;
 	wire mouseX1, mouseX2, mouseY1, mouseY2, mouseButton;
@@ -246,7 +265,7 @@ module dataController_top(
 	always @(posedge clk32) if (cpuBusControl && memoryLatch) cpu_data <= memoryDataIn;
 
 	// CPU-side data output mux
-	assign cpuDataOut = selectIWM ? iwmDataOut :
+	assign cpuDataOut = selectIWM ? (seFDHD ? fdhdDataOut : iwmDataOut) :
 							  selectVIA ? viaDataOut :
 							  selectSCC ? { sccDataOut, 8'hEF } :
 							  selectSCSI ? { scsiDataOut, 8'hEF } :
@@ -522,6 +541,36 @@ module dataController_top(
 	end
 
 	// IWM
+	wire [21:0] iwmWriteAddrInt, fdhdWriteAddrInt;
+	assign dskWriteAddrInt = seFDHD ? fdhdWriteAddrInt : iwmWriteAddrInt;
+	wire [15:0] iwmWriteDataInt, fdhdWriteDataInt;
+	assign dskWriteDataInt = seFDHD ? fdhdWriteDataInt : iwmWriteDataInt;
+	wire [1:0] iwmWriteDsInt, fdhdWriteDsInt;
+	assign dskWriteDsInt = seFDHD ? fdhdWriteDsInt : iwmWriteDsInt;
+	wire iwmWriteReqInt, fdhdWriteReqInt;
+	assign dskWriteReqInt = seFDHD ? fdhdWriteReqInt : iwmWriteReqInt;
+	wire iwmCommitDoneInt, fdhdCommitDoneInt;
+	assign dskCommitDoneInt = seFDHD ? fdhdCommitDoneInt : iwmCommitDoneInt;
+	wire [21:0] iwmCommitAddrInt, fdhdCommitAddrInt;
+	assign dskCommitAddrInt = seFDHD ? fdhdCommitAddrInt : iwmCommitAddrInt;
+	assign fdhdWriteDsInt = 2'b11;
+	wire [21:0] iwmWriteAddrExt, fdhdWriteAddrExt;
+	assign dskWriteAddrExt = seFDHD ? fdhdWriteAddrExt : iwmWriteAddrExt;
+	wire [15:0] iwmWriteDataExt, fdhdWriteDataExt;
+	assign dskWriteDataExt = seFDHD ? fdhdWriteDataExt : iwmWriteDataExt;
+	wire [1:0] iwmWriteDsExt, fdhdWriteDsExt;
+	assign dskWriteDsExt = seFDHD ? fdhdWriteDsExt : iwmWriteDsExt;
+	wire iwmWriteReqExt, fdhdWriteReqExt;
+	assign dskWriteReqExt = seFDHD ? fdhdWriteReqExt : iwmWriteReqExt;
+	wire iwmCommitDoneExt, fdhdCommitDoneExt;
+	assign dskCommitDoneExt = seFDHD ? fdhdCommitDoneExt : iwmCommitDoneExt;
+	wire [21:0] iwmCommitAddrExt, fdhdCommitAddrExt;
+	assign dskCommitAddrExt = seFDHD ? fdhdCommitAddrExt : iwmCommitAddrExt;
+	assign fdhdWriteDsExt = 2'b11;
+	wire dcd_present, dcd_byte_ready;
+	wire [7:0] dcd_read_data;
+	wire [2:0] iwm_dcd_phase;
+	wire iwm_dcd_enable_n, iwm_dcd_write;
 	iwm i(
 		.machineType(machineType),
 		.clk(clk32),
@@ -529,8 +578,8 @@ module dataController_top(
 		.cen(clk8_en_n),
 		.cen16(clk16_en_n),
 		.turbo(turbo),
-		._reset(_cpuReset),
-		.selectIWM(selectIWM),
+		._reset(_cpuReset && !seFDHD),
+		.selectIWM(selectIWM && !seFDHD),
 		._cpuRW(_cpuRW),
 		._cpuLDS(_cpuLDS),
 		.dataIn(cpuDataIn),
@@ -538,51 +587,146 @@ module dataController_top(
 		.SEL(SEL),
 		.driveSel(driveSel),
 		.dataOut(iwmDataOut),
-		.insertDisk(insertDisk),
+		.insertDisk(seFDHD ? 2'b00 : insertDisk),
 		.img800k(img800k),
 		.diskTags(diskTags),
 		.drive800k(drive800k),
 		.mediaSides(mediaSides),
 		.moof(moof),
+		.diskMoofBytes(diskMoofBytes),
 		.disk_pwm(disk_pwm),
-		.diskEject(diskEject),
-		.diskMotor(diskMotor),
-		.diskAct(diskAct),
+		.diskEject(iwmEject),
+		.diskMotor(iwmMotor),
+		.diskAct(iwmAct),
 
-		.dskReadAddrInt(dskReadAddrInt),
-		.dskReadAckInt(dskReadAckInt),
-		.dskReadAddrExt(dskReadAddrExt),
-		.dskReadAckExt(dskReadAckExt),
+		.dskReadAddrInt(iwmReadAddrInt),
+		.dskReadAckInt(dskReadAckInt && !seFDHD),
+		.dskReadAddrExt(iwmReadAddrExt),
+		.dskReadAckExt(dskReadAckExt && !seFDHD),
 		.dskReadData(memoryDataIn[7:0]),
 
 		.writeProtect(writeProtect),
-		.dskWriteAddrInt(dskWriteAddrInt),
-		.dskWriteDataInt(dskWriteDataInt),
-		.dskWriteDsInt(dskWriteDsInt),
-		.dskWriteReqInt(dskWriteReqInt),
-		.dskWriteAckInt(dskWriteAckInt),
-		.dskWriteAddrExt(dskWriteAddrExt),
-		.dskWriteDataExt(dskWriteDataExt),
-		.dskWriteDsExt(dskWriteDsExt),
-		.dskWriteReqExt(dskWriteReqExt),
-		.dskWriteAckExt(dskWriteAckExt),
+		.dskWriteAddrInt(iwmWriteAddrInt),
+		.dskWriteDataInt(iwmWriteDataInt),
+		.dskWriteDsInt(iwmWriteDsInt),
+		.dskWriteReqInt(iwmWriteReqInt),
+		.dskWriteAckInt(dskWriteAckInt && !seFDHD),
+		.dskWriteAddrExt(iwmWriteAddrExt),
+		.dskWriteDataExt(iwmWriteDataExt),
+		.dskWriteDsExt(iwmWriteDsExt),
+		.dskWriteReqExt(iwmWriteReqExt),
+		.dskWriteAckExt(dskWriteAckExt && !seFDHD),
 
-		.dskCommitDoneInt(dskCommitDoneInt),
-		.dskCommitAddrInt(dskCommitAddrInt),
-		.dskCommitDoneExt(dskCommitDoneExt),
-		.dskCommitAddrExt(dskCommitAddrExt),
+		.dskCommitDoneInt(iwmCommitDoneInt),
+		.dskCommitAddrInt(iwmCommitAddrInt),
+		.dskCommitDoneExt(iwmCommitDoneExt),
+		.dskCommitAddrExt(iwmCommitAddrExt),
 
-		.dcd_sd_lba(dcd_sd_lba),
-		.dcd_sd_rd(dcd_sd_rd),
-		.dcd_sd_wr(dcd_sd_wr),
-		.dcd_sd_ack(dcd_sd_ack),
-		.dcd_sd_buff_addr(dcd_sd_buff_addr),
-		.dcd_sd_buff_dout(dcd_sd_buff_dout),
-		.dcd_sd_buff_din(dcd_sd_buff_din),
-		.dcd_sd_buff_wr(dcd_sd_buff_wr),
-		.dcd_img_mounted(dcd_img_mounted),
-		.dcd_img_size(dcd_img_size),
-		.dcd_img_readonly(dcd_img_readonly)
+		.dcdPresent(dcd_present),
+		.readDataDcd(dcd_read_data),
+		.newByteReadyDcd(dcd_byte_ready),
+		.phaseDcd(iwm_dcd_phase),
+		.enableDcd_n(iwm_dcd_enable_n),
+		.writeReqDcd(iwm_dcd_write)
+	);
+
+
+	// The SE routes the SWIM to D7-D0 in its existing floppy aperture.
+	wire [3:0] fdhd_ph, fdhd_ph_oe;
+	wire [3:0] fdhd_pins = (fdhd_ph & fdhd_ph_oe) | ~fdhd_ph_oe;
+	wire [1:0] fdhd_enable_n, fdhd_sense;
+	wire fdhd_wrdata, fdhd_wrreq_n;
+	wire [7:0] fdhd_rdata;
+	wire fdhd_dcd_write;
+	reg fdhd_chain_advanced, fdhd_lstrb_prev;
+	// /ENBL2 selects the head of the external chain. A falling LSTRB
+	// advances it to the external floppy until /ENBL2 is released.
+	always @(posedge clk32 or negedge _cpuReset) begin
+	  if (!_cpuReset) begin
+	    fdhd_lstrb_prev <= 0;
+	    fdhd_chain_advanced <= 0;
+	  end else begin
+	    fdhd_lstrb_prev <= fdhd_pins[3];
+	    if (fdhd_enable_n[1] || !dcd_present) fdhd_chain_advanced <= 0;
+	    else if (fdhd_lstrb_prev && !fdhd_pins[3]) fdhd_chain_advanced <= 1;
+	  end
+	end
+	wire fdhd_dcd_enable_n = fdhd_enable_n[1] || fdhd_chain_advanced;
+	wire fdhd_dcd_selected = dcd_present && !fdhd_dcd_enable_n;
+	wire [2:0] dcd_phase = seFDHD ? fdhd_pins[2:0] : iwm_dcd_phase;
+
+	dcd dcd0 (
+	  .clk(clk32), .cep(clk8_en_p), .cen(clk8_en_n), .turbo(turbo), ._reset(_cpuReset),
+	  .ca0(dcd_phase[0]), .ca1(dcd_phase[1]), .ca2(dcd_phase[2]),
+	  ._enable(seFDHD ? fdhd_dcd_enable_n : iwm_dcd_enable_n),
+	  .writeData(cpuDataIn[7:0]), .writeReq(seFDHD ? fdhd_dcd_write : iwm_dcd_write),
+	  .readData(dcd_read_data), .newByteReady(dcd_byte_ready), .present(dcd_present),
+	  .sd_lba(dcd_sd_lba), .sd_rd(dcd_sd_rd), .sd_wr(dcd_sd_wr), .sd_ack(dcd_sd_ack),
+	  .sd_buff_addr(dcd_sd_buff_addr), .sd_buff_dout(dcd_sd_buff_dout),
+	  .sd_buff_din(dcd_sd_buff_din), .sd_buff_wr(dcd_sd_buff_wr),
+	  .img_mounted(dcd_img_mounted), .img_size(dcd_img_size), .img_readonly(dcd_img_readonly)
+	);
+
+	wire fdhd_access = selectIWM && seFDHD && !_cpuLDS;
+	reg fdhd_access_seen;
+	always @(posedge clk32) begin
+	  if (!_cpuReset || !fdhd_access) fdhd_access_seen <= 0;
+	  else if (clk16_en_p) fdhd_access_seen <= 1;
+	end
+	assign fdhdDataOut = {8'hff, _cpuLDS ? 8'hff : fdhd_rdata};
+	se30_swim #(.DCD(1)) fdhd (
+	  .clk(clk32), .c16_en(clk16_en_p), .reset_n(_cpuReset && seFDHD),
+	  .sel(fdhd_access), .strobe(!fdhd_access_seen), .rs(cpuAddrRegHi),
+	  .wdata(cpuDataIn[7:0]), .rdata(fdhd_rdata),
+	  .cpu_read(_cpuRW), .dcd_selected(fdhd_dcd_selected),
+	  // The link holds byte-ready until the next clk8_en_n pulse.
+	  .dcd_data(dcd_read_data), .dcd_byte_ready(dcd_byte_ready && clk8_en_n), .dcd_write(fdhd_dcd_write),
+	  .ph_out(fdhd_ph), .ph_oe(fdhd_ph_oe), .ph_in(fdhd_pins),
+	  .enbl1_n(fdhd_enable_n[0]), .enbl2_n(fdhd_enable_n[1]),
+	  .sense((&fdhd_sense) && (!fdhd_dcd_selected || dcd_read_data[7])),
+	  .wrdata(fdhd_wrdata), .wrreq_n(fdhd_wrreq_n),
+	  .hdsel(), .dbg(), .dbg_vread()
+	);
+	assign fdhdAct = fdhdMotor;
+
+	// SE 820-0250-A GLU: /ENBL1 goes to J8 (PA4 high) or J7 (PA4 low).
+	// /ENBL2 goes directly to J6. Slot 2 backs either J7 or J6.
+	wire fdhd_lower_enable_n = fdhd_enable_n[0] || !driveSel;
+	wire fdhd_second_enable_n = fdhdDualInternal ? (fdhd_enable_n[0] || driveSel) :
+	                           (fdhd_enable_n[1] || fdhd_dcd_selected);
+	wire fdhd_second_superdrive = !(fdhdDualInternal && fdhdUpper800k);
+	wire fdhd_second_media_ok = fdhd_second_superdrive || !diskMFM[1];
+	fdhd_cell_drive fdhd_int (
+	  .clk(clk32), .reset_n(_systemReset && seFDHD), .c16_en(clk16_en_p),
+	  .cep(clk8_en_p), .cen(clk8_en_n), .enbl_n(fdhd_lower_enable_n), .sel(SEL), .ph(fdhd_pins),
+	  .superdrive(1'b1),
+	  .disk_in(insertDisk[0] && seFDHD), .image_loaded(fdhdImageLoaded[0]), .img_ds(mediaSides[0]), .img_800k(img800k[0]),
+	  .img_tags(diskTags[0]), .img_mfm(diskMFM[0]), .img_hd(diskHD[0]),
+	  .wprot(writeProtect[0]),
+	  .moof_bytes(diskMoofBytes[22:0]), .moof_period(diskMoofPeriod[22:0]),
+	  .wrreq_n(fdhd_wrreq_n), .wrdata(fdhd_wrdata), .sense(fdhd_sense[0]),
+	  .eject(fdhdEject[0]), .motor(fdhdMotor[0]),
+	  .read_addr(fdhdReadAddrInt), .read_ack(dskReadAckInt && seFDHD), .read_data(memoryDataIn[7:0]),
+	  .write_addr(fdhdWriteAddrInt), .write_data(fdhdWriteDataInt), .write_req(fdhdWriteReqInt),
+	  .write_ack(dskWriteAckInt && seFDHD), .commit_done(fdhdCommitDoneInt),
+	  .commit_addr(fdhdCommitAddrInt), .commit_ready(diskCommitReady[0])
+	);
+
+	fdhd_cell_drive fdhd_second (
+	  .clk(clk32), .reset_n(_systemReset && seFDHD), .c16_en(clk16_en_p),
+	  .cep(clk8_en_p), .cen(clk8_en_n), .enbl_n(fdhd_second_enable_n), .sel(SEL), .ph(fdhd_pins),
+	  .superdrive(fdhd_second_superdrive),
+	  .disk_in(insertDisk[1] && seFDHD && fdhd_second_media_ok),
+	  .image_loaded(fdhdImageLoaded[1] && fdhd_second_media_ok), .img_ds(mediaSides[1]), .img_800k(img800k[1]),
+	  .img_tags(diskTags[1]), .img_mfm(diskMFM[1]), .img_hd(diskHD[1]),
+	  .wprot(writeProtect[1]),
+	  .moof_bytes(diskMoofBytes[45:23]), .moof_period(diskMoofPeriod[45:23]),
+	  .wrreq_n(fdhd_wrreq_n), .wrdata(fdhd_wrdata), .sense(fdhd_sense[1]),
+	  .eject(fdhdEject[1]), .motor(fdhdMotor[1]),
+	  .read_addr(fdhdReadAddrExt), .read_ack(dskReadAckExt && seFDHD), .read_data(memoryDataIn[7:0]),
+	  .write_addr(fdhdWriteAddrExt), .write_data(fdhdWriteDataExt), .write_req(fdhdWriteReqExt),
+	  .write_ack(dskWriteAckExt && seFDHD), .commit_done(fdhdCommitDoneExt),
+	  .commit_addr(fdhdCommitAddrExt), .commit_ready(diskCommitReady[1])
 	);
 
 	// SCC
