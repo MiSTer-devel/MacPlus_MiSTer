@@ -523,6 +523,7 @@ module dataController_top(
 
 	// IWM
 	iwm i(
+		.machineType(machineType),
 		.clk(clk32),
 		.cep(clk8_en_p),
 		.cen(clk8_en_n),
