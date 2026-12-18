@@ -117,7 +117,7 @@ localparam CONF_STR = {
 	// shown while a setting waits for the reset (status_menumask bit 2)
 	"h2-,Changes pending;",
 	"R0,Apply and reset;",
-	"v,1;", // [optional] config version 0-99.
+	"v,2;", // [optional] config version 0-99.
 	        // If CONF_STR options are changed in incompatible way, then change version number too,
 			// so all options will get default values on first start.
 	"V,v",`BUILD_DATE
