@@ -120,13 +120,26 @@ end
 wire  [3:0] addrKeyboard = kbdReg3[11:8];
 wire  [3:0] addrMouse = mouseReg3[11:8];
 
+// The SE ROM temporarily moves each device during address discovery.
+// Listen register 3 supplies the new address first, then $FE for a
+// collision-free move. Each emulated device is alone at its address.
+reg [3:0] newAddr;
+wire listenReg3 = cmd_r == 4'hB && adb_din_strobe && (st == 1 || st == 2);
+always @(posedge clk)
+	if (clk_en && listenReg3 && respCnt == 0)
+		newAddr <= adb_din[3:0];
+wire moveDevice = listenReg3 && respCnt == 1 && adb_din == 8'hFE;
+
 wire   mouseInt = (addr_r != addrMouse && mouseValid == 2'b01);
 wire   keyboardInt = (addr_r != addrKeyboard && (keyboardValid == 1 || keyboardValid == 2));
-wire   irq = mouseInt | keyboardInt | !adbValid;
-wire   int_inhibit = respCnt < 3 && 
-                     ((addr_r == addrMouse && mouseValid == 2'b01) ||
-					  (addr_r == addrKeyboard && (keyboardValid == 1 || keyboardValid == 2)));
-assign _int = ~(irq && (st == 2'b01 || st == 2'b10)) | int_inhibit;
+// PB3 on the first Talk byte means timeout. Only the second byte
+// reports another device's service request (SE ROM $403650/$40369C).
+wire   serviceRequest = mouseInt | keyboardInt;
+wire   emptyInput = cmd_r == 4'hC && respCnt == 1 &&
+                    ((addr_r == addrMouse && mouseValid != 1) ||
+                     (addr_r == addrKeyboard && keyboardValid == 0));
+wire   irq = (cmd_r[3:2] == 2'b11 && respCnt == 2) ? serviceRequest : (!adbValid || emptyInput);
+assign _int = ~(irq && (st == 2'b01 || st == 2'b10));
 assign pollHasData = mouseInt | keyboardInt |
                      (addr_r == addrMouse && mouseValid == 2'b01) |
                      (addr_r == addrKeyboard && (keyboardValid == 1 || keyboardValid == 2));
@@ -193,8 +206,9 @@ always @(posedge clk) begin
 		end
 
 		if (addr_r == addrMouse) begin
+			if (moveDevice) mouseReg3[11:8] <= newAddr;
 
-			if (mouseValid == 2'b01 && respCnt == 3)
+			if (cmd_r == 4'hC && mouseValid == 2'b01 && respCnt == 3)
 				// mouse data sent
 				mouseValid <= 2'b10;
 
@@ -254,12 +268,13 @@ always @(posedge clk) begin
 		end
 
 		if (addr_r == addrKeyboard)	begin
+			if (moveDevice) kbdReg3[11:8] <= newAddr;
 			if (cmd_r == 4'b1010 && adb_din_strobe && st[1]^st[0]) begin
 				// write into reg2 (keyboard LEDs)
 				if (respCnt == 1) kbdReg2[2:0] <= adb_din[2:0];
 			end
 
-			if (keyboardValid != 0 && respCnt == 2)
+			if (cmd_r == 4'hC && keyboardValid != 0 && respCnt == 2)
 				// Beginning of keyboard data read
 				keyboardValid <= 2'd3;
 
