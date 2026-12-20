@@ -34,9 +34,9 @@ module mac_model
 	localparam [2:0] MODEL_SE_FDHD = 3'd5;
 
 	// slot numbers as Main_MiSTer packs them in ioctl_index[7:6]
-	localparam [1:0] ROM_SLOT_PLUS = 2'd0; // releases/boot0.rom, 128K
-	localparam [1:0] ROM_SLOT_SE   = 2'd1; // releases/boot1.rom, 256K
-	localparam [1:0] ROM_SLOT_64K  = 2'd2; // releases/boot2.rom, 64K
+	localparam [1:0] ROM_SLOT_PLUS = 2'd0; // boot0.rom, 128K
+	localparam [1:0] ROM_SLOT_SE   = 2'd1; // boot1.rom, 256K
+	localparam [1:0] ROM_SLOT_64K  = 2'd2; // boot2.rom, 64K
 
 	localparam [1:0] ROM_SLOT_FDHD = 2'd3; // boot3.rom, 256K
 	// OSD Load ROM: replaces the running model's ROM until the model changes
@@ -63,7 +63,7 @@ module mac_model
 			// The 512K and 128K run the 64K ROM in slot 2, have no SCSI, and
 			// drive a single-sided mechanism.
 			MODEL_512K: begin
-				romSize       = 2'b00;                    // 64K, releases/boot2.rom
+				romSize       = 2'b00;                    // 64K, boot2.rom
 				configRAMSize = 2'b01;                    // 512K, soldered
 				machineType   = 1'b0;
 				stockSlot     = ROM_SLOT_64K;
@@ -73,7 +73,7 @@ module mac_model
 			end
 
 			MODEL_128K: begin
-				romSize       = 2'b00;                    // 64K, releases/boot2.rom
+				romSize       = 2'b00;                    // 64K, boot2.rom
 				configRAMSize = 2'b00;                    // 128K, soldered
 				machineType   = 1'b0;
 				stockSlot     = ROM_SLOT_64K;
@@ -95,7 +95,7 @@ module mac_model
 
 			// MODEL_PLUS, and every reserved encoding
 			default: begin
-				romSize       = 2'b01;                    // 128K, releases/boot0.rom
+				romSize       = 2'b01;                    // 128K, boot0.rom
 				configRAMSize = mem_big ? 2'b11 : 2'b10;  // 4MB / 1MB
 				machineType   = 1'b0;
 				stockSlot     = ROM_SLOT_PLUS;
