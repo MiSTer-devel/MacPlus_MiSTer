@@ -72,9 +72,10 @@ localparam CONF_STR = {
 	// Apple HD20 on the external floppy port, a hard disk image like SCSI
 	"SC5,IMGVHDHDA,HD20;",
 	"-;",
-	// three bits for five models. Model, CPU and Memory wait for Apply and
-	// reset; Speed applies live
-	"O13,Model,Plus,SE,512K,128K,512Ke;",
+	// three bits for six models, in menu order; menu_model maps them to the
+	// mac_model codes. Model, CPU, Memory and the SE FDHD drive bay wait for
+	// Apply and reset; Speed applies live
+	"O13,Model,Plus,SE,SE FDHD,128K,512K,512Ke;",
 	"ODE,CPU,68000,68010,68020;",
 	"D1O4,Memory,1MB,4MB;",
 	"O5,Speed,8MHz,16MHz;",
@@ -95,6 +96,10 @@ localparam CONF_STR = {
 	"P2-;",
 	"P2F1,ROMBIN,Load ROM;",
 	"P2-;",
+	// SE FDHD only: where the External floppy slot sits (external port or
+	// the upper internal bay)
+	"D4P2OST,FDHD Floppy 2,External,Internal,Internal (800K);",
+	"P2-;",
 	// the 256 PRAM bytes, kept across core loads (PRAM image block below);
 	"P2SC6,NVR,PRAM image;",
 	// bit 20 has never been used: a momentary option on a bit an old saved
@@ -112,7 +117,7 @@ localparam CONF_STR = {
 	// shown while a setting waits for the reset (status_menumask bit 2)
 	"h2-,Changes pending;",
 	"R0,Apply and reset;",
-	"v,1;", // [optional] config version 0-99.
+	"v,2;", // [optional] config version 0-99.
 	        // If CONF_STR options are changed in incompatible way, then change version number too,
 			// so all options will get default values on first start.
 	"V,v",`BUILD_DATE
@@ -162,6 +167,7 @@ pll pll
 reg       status_mem;
 reg [1:0] status_cpu;
 reg [2:0] status_model;
+reg [1:0] status_fdhd_drive2;
 wire      pram_hold;   // a PRAM image load holds the Mac in reset
 reg       n_reset = 0;
 always @(posedge clk_sys) begin
@@ -177,7 +183,8 @@ always @(posedge clk_sys) begin
 			rst_cnt    <= rst_cnt - 1'd1;
 			status_mem <= status[4];
 			status_cpu <= status[14:13];
-			status_model <= status[3:1];
+			status_model <= menu_model;
+			status_fdhd_drive2 <= status[29:28];
 		end
 		else begin
 			n_reset <= 1;
@@ -198,6 +205,19 @@ localparam VDNUM = 7;
 
 // the status register is controlled by the on screen display (OSD)
 wire [31:0] status;
+
+// Menu order -> mac_model code (0 Plus, 1 SE, 2 512K, 3 128K, 4 512Ke,
+// 5 SE FDHD)
+reg [2:0] menu_model;
+always @(*) begin
+	case (status[3:1])
+		3'd2:    menu_model = 3'd5; // SE FDHD
+		3'd4:    menu_model = 3'd2; // 512K
+		3'd5:    menu_model = 3'd4; // 512Ke
+		default: menu_model = status[3:1];
+	endcase
+end
+
 wire  [1:0] buttons;
 wire [31:0] sd_lba[VDNUM];
 wire  [VDNUM-1:0] sd_rd;
@@ -361,6 +381,7 @@ wire [2:0] romSlot;
 wire [14:0] rom_files;
 wire custom_rom;
 wire       drive800k;
+wire       seFDHD;
 
 mac_model mac_model
 (
@@ -374,16 +395,18 @@ mac_model mac_model
 	.machineType   ( machineType   ),
 	.romSlot       ( romSlot       ),
 	.drive800k     ( drive800k     ),
+	.seFDHD        ( seFDHD        ),
 	.ramSoldered   (               )
 );
 
 // menu mask from the live status bits, so greying follows the selection
 wire menu_scsiPresent;
 wire menu_ramSoldered;
+wire menu_seFDHD;
 
 mac_model mac_model_menu
 (
-	.model         ( status[3:1]       ),
+	.model         ( menu_model        ),
 	.romFiles      ( 15'd0             ),
 	.customRom     ( 1'b0              ),
 	.mem_big       ( 1'b0              ),
@@ -393,6 +416,7 @@ mac_model mac_model_menu
 	.machineType   (                   ),
 	.romSlot       (                   ),
 	.drive800k     (                   ),
+	.seFDHD        ( menu_seFDHD       ),
 	.ramSoldered   ( menu_ramSoldered  )
 );
 
@@ -606,15 +630,17 @@ always @(posedge clk_sys) begin
 end
 
 // Bit set = item unavailable, which is what uppercase D reads as.
-// Model, CPU and Memory wait for reset; bit 2 shows "Changes pending" until
-// the reset latches them, or loads a PRAM image mounted from the OSD.
+// Model, CPU, Memory and the SE FDHD drive bay wait for reset; bit 2 shows
+// "Changes pending" until the reset latches them, or loads a PRAM image
+// mounted from the OSD.
 // Speed, CD and the other options apply live.
-wire osd_pending = (status[3:1]   != status_model) |
+wire osd_pending = (menu_model    != status_model) |
                    (status[14:13] != status_cpu)   |
                    (status[4]     != status_mem)   |
+                   (menu_seFDHD && status[29:28] != status_fdhd_drive2) |
                    pram_mount_deferred;
 
-assign status_menumask = {13'd0, osd_pending, menu_ramSoldered, ~menu_scsiPresent};
+assign status_menumask = {11'd0, ~menu_seFDHD, 1'b0, osd_pending, menu_ramSoldered, ~menu_scsiPresent};
 			  
 //
 // Serial Ports
@@ -670,7 +696,7 @@ wire _memoryUDS, _memoryLDS;
 wire videoBusControl;
 wire dioBusControl;
 wire cpuBusControl;
-wire [21:0] memoryAddr;
+wire [22:0] memoryAddr;
 wire [15:0] memoryDataOut;
 wire memoryLatch;
 
@@ -1046,6 +1072,16 @@ dataController_top #(.SCSI_DEVS(SCSI_DEVS), .SCSI_CD_DEV(SCSI_CD_DEV)) dc0
 	.mediaSides({ldr_ext_media_ds, ldr_int_media_ds}),
 	// MOOF bitstream images (floppy_moof.v)
 	.moof({ldr_ext_is_moof, ldr_int_is_moof}),
+	// SE FDHD: SWIM and SuperDrives in place of the IWM
+	.seFDHD(seFDHD),
+	.fdhdDualInternal(status_fdhd_drive2 == 2'd1 || status_fdhd_drive2 == 2'd2),
+	.fdhdUpper800k(status_fdhd_drive2 == 2'd2),
+	.diskMoofBytes({ext_moof_bytes, int_moof_bytes}),
+	.fdhdImageLoaded({dsk_ext_loaded, dsk_int_loaded}),
+	.diskMoofPeriod({ldr_ext_moof_period, ldr_int_moof_period}),
+	.diskCommitReady({wr_ext_ready, wr_int_ready}),
+	.diskMFM({dsk_ext_mfm, dsk_int_mfm}),
+	.diskHD({dsk_ext_hd, dsk_int_hd}),
 	.diskEject(diskEject),
 	.dskReadAddrInt(dskReadAddrIntImage),
 	.dskReadAckInt(dskReadAckInt),
@@ -1123,6 +1159,8 @@ assign sd_buff_din[3] = wr_ext_sd_buff_din;
 
 // wr_*_busy: a queued or in-flight sd_wr, folded into LED_USER below
 wire wr_int_busy, wr_ext_busy;
+wire wr_int_ready, wr_ext_ready;
+wire [22:0] ldr_int_moof_period, ldr_ext_moof_period;
 
 wire        ldr_int_done, ldr_ext_done;
 wire        ldr_int_busy, ldr_ext_busy;
@@ -1130,6 +1168,7 @@ wire [63:0] ldr_int_size, ldr_ext_size;
 wire        ldr_int_readonly, ldr_ext_readonly;
 wire        ldr_int_media_ds, ldr_ext_media_ds;
 wire        ldr_int_is_moof,  ldr_ext_is_moof;
+wire        ldr_int_moof_hd,  ldr_ext_moof_hd;
 wire        ldr_int_dc42, ldr_ext_dc42, ldr_int_tags, ldr_ext_tags;
 
 floppy_loader ldr_int
@@ -1159,6 +1198,8 @@ floppy_loader ldr_int
 	.readonly_latched(ldr_int_readonly),
 	.media_ds(ldr_int_media_ds),
 	.is_moof(ldr_int_is_moof),
+	.is_moof_hd(ldr_int_moof_hd),
+	.moof_period(ldr_int_moof_period),
 	.is_dc42(ldr_int_dc42),
 	.has_tags(ldr_int_tags),
 	.busy(ldr_int_busy)
@@ -1191,6 +1232,8 @@ floppy_loader ldr_ext
 	.readonly_latched(ldr_ext_readonly),
 	.media_ds(ldr_ext_media_ds),
 	.is_moof(ldr_ext_is_moof),
+	.is_moof_hd(ldr_ext_moof_hd),
+	.moof_period(ldr_ext_moof_period),
 	.is_dc42(ldr_ext_dc42),
 	.has_tags(ldr_ext_tags),
 	.busy(ldr_ext_busy)
@@ -1204,12 +1247,13 @@ floppy_sd_writer wr_int
 	.img_mounted(img_mounted[2]),
 
 	.commit_done(wc_int_commit_done),
+	.commit_ready(wr_int_ready),
 	.commit_addr(wc_int_commit_addr),
 
 	.readonly(ldr_int_readonly),
 	.loader_busy(ldr_int_busy),
 	// image length in 512-byte blocks (1600 for an 800K image)
-	.size_blocks(ldr_int_size[21:9]),
+	.size_blocks(ldr_int_size[22:9]),
 
 	// the block, read back out of SDRAM at write time
 	.fetch_addr(wr_int_fetch_addr),
@@ -1235,11 +1279,12 @@ floppy_sd_writer wr_ext
 	.img_mounted(img_mounted[3]),
 
 	.commit_done(wc_ext_commit_done),
+	.commit_ready(wr_ext_ready),
 	.commit_addr(wc_ext_commit_addr),
 
 	.readonly(ldr_ext_readonly),
 	.loader_busy(ldr_ext_busy),
-	.size_blocks(ldr_ext_size[21:9]),
+	.size_blocks(ldr_ext_size[22:9]),
 
 	.fetch_addr(wr_ext_fetch_addr),
 	.fetch_req(wr_ext_fetch_req),
@@ -1327,7 +1372,7 @@ always @(posedge clk_sys) begin
 		rom_files_r[slot*3 +: 3] <= info;
 		if (slot == 3'd4) begin
 			custom_rom_r <= info[2];
-			custom_model <= status[3:1];
+			custom_model <= menu_model;
 		end
 	end
 
@@ -1340,42 +1385,53 @@ end
 reg dsk_int_ds, dsk_ext_ds;  // 819,200-byte or 800K MOOF image inserted
 reg dsk_int_ss, dsk_ext_ss;  // 409,600-byte or 400K MOOF image inserted
 
-// any known type of disk image inserted?
-wire dsk_int_ins = dsk_int_ds || dsk_int_ss;
-wire dsk_ext_ins = dsk_ext_ds || dsk_ext_ss;
+// MFM media is available through the SE FDHD's SWIM.
+reg dsk_int_mfm, dsk_ext_mfm;
+wire dsk_int_loaded = dsk_int_ds || dsk_int_ss || (seFDHD && dsk_int_mfm);
+wire dsk_ext_loaded = dsk_ext_ds || dsk_ext_ss || (seFDHD && dsk_ext_mfm);
+reg [1:0] floppy_ejected;
+wire dsk_int_ins = dsk_int_loaded && !floppy_ejected[0];
+wire dsk_ext_ins = dsk_ext_loaded && !floppy_ejected[1];
+wire dsk_int_hd = dsk_int_mfm && (ldr_int_moof_hd || ldr_int_size == 64'd1474560);
+wire dsk_ext_hd = dsk_ext_mfm && (ldr_ext_moof_hd || ldr_ext_size == 64'd1474560);
+wire [22:0] int_moof_bytes = ldr_int_is_moof && dsk_int_loaded ? ldr_int_size[22:0] : 23'd0;
+wire [22:0] ext_moof_bytes = ldr_ext_is_moof && dsk_ext_loaded ? ldr_ext_size[22:0] : 23'd0;
 
 // insertDisk goes true only once ldr_*_done fires (the whole image is in
-// SDRAM) and drops on a remount, so nothing reads mid-reload
+// SDRAM) and drops on eject or remount. Keep the format metadata after
+// a guest eject so pending SWIM writes can reach the backing image.
 always @(posedge clk_sys) begin
 	if (img_mounted[2]) begin
 		dsk_int_ds <= 1'b0;
 		dsk_int_ss <= 1'b0;
+		dsk_int_mfm <= 1'b0;
 	end
 	else if (ldr_int_done) begin
-		dsk_int_ds <= ldr_int_is_moof ?  ldr_int_media_ds : (ldr_int_size == 64'd819200);
-		dsk_int_ss <= ldr_int_is_moof ? !ldr_int_media_ds : (ldr_int_size == 64'd409600);
+		dsk_int_ds <= ldr_int_is_moof ? (!ldr_int_moof_hd && ldr_int_media_ds) : (ldr_int_size == 64'd819200);
+		dsk_int_ss <= ldr_int_is_moof ? (!ldr_int_moof_hd && !ldr_int_media_ds) : (ldr_int_size == 64'd409600);
+		dsk_int_mfm <= ldr_int_is_moof ? ldr_int_moof_hd :
+		               (ldr_int_size == 64'd737280 || ldr_int_size == 64'd1474560);
 	end
 
-	if(diskEject[0]) begin
-		dsk_int_ds <= 0;
-		dsk_int_ss <= 0;
-	end
+	if (img_mounted[2] || ldr_int_done) floppy_ejected[0] <= 0;
+	else if (diskEject[0]) floppy_ejected[0] <= 1;
 end	
 
 always @(posedge clk_sys) begin
 	if (img_mounted[3]) begin
 		dsk_ext_ds <= 1'b0;
 		dsk_ext_ss <= 1'b0;
+		dsk_ext_mfm <= 1'b0;
 	end
 	else if (ldr_ext_done) begin
-		dsk_ext_ds <= ldr_ext_is_moof ?  ldr_ext_media_ds : (ldr_ext_size == 64'd819200);
-		dsk_ext_ss <= ldr_ext_is_moof ? !ldr_ext_media_ds : (ldr_ext_size == 64'd409600);
+		dsk_ext_ds <= ldr_ext_is_moof ? (!ldr_ext_moof_hd && ldr_ext_media_ds) : (ldr_ext_size == 64'd819200);
+		dsk_ext_ss <= ldr_ext_is_moof ? (!ldr_ext_moof_hd && !ldr_ext_media_ds) : (ldr_ext_size == 64'd409600);
+		dsk_ext_mfm <= ldr_ext_is_moof ? ldr_ext_moof_hd :
+		               (ldr_ext_size == 64'd737280 || ldr_ext_size == 64'd1474560);
 	end
 
-	if(diskEject[1]) begin
-		dsk_ext_ds <= 0;
-		dsk_ext_ss <= 0;
-	end
+	if (img_mounted[3] || ldr_ext_done) floppy_ejected[1] <= 0;
+	else if (diskEject[1]) floppy_ejected[1] <= 1;
 end
 
 // ROM slots are 512KB apart in the ROM region (rtl/sdram_map.vh)
@@ -1408,7 +1464,7 @@ wire dsk_cycle = dskReadAckInt || dskReadAckExt || dskLoadWrEn || dskLoadRdEn;
 
 wire [24:0] sdram_addr = download_cycle ? (`SDRAM_ROM_BASE  + dio_a[20:0])       :
                          ~_romOE        ? (`SDRAM_ROM_BASE  + rom_read_addr)     :
-                         dsk_cycle      ? (`SDRAM_DISK_BASE + memoryAddr[21:1])  :
+                         dsk_cycle      ? (`SDRAM_DISK_BASE + memoryAddr[22:1])  :
                                           (`SDRAM_RAM_BASE  + memoryAddr[21:1]);
 
 wire [15:0] sdram_din  = download_cycle ? dio_data  : dskLoadWrEn ? slot3_wr_data : memoryDataOut;
@@ -1443,7 +1499,7 @@ sdram sdram
 	.sd_cas         ( SDRAM_nCAS               ),
 
 	// cpu/chipset interface
-	// Region layout is rtl/sdram_map.vh; boot ROMs live at word $400000.
+	// Region layout is rtl/sdram_map.vh; boot ROMs start at word $600000.
 	.din            ( sdram_din                ),
 	.addr           ( sdram_addr               ),
 	.ds             ( sdram_ds                 ),

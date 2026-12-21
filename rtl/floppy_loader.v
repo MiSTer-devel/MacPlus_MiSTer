@@ -36,6 +36,9 @@ module floppy_loader
 	// the image is a MOOF bitstream (floppy_moof.v plays it), latched with
 	// `done`; its INFO write-protect flag also sets readonly_latched
 	output reg          is_moof,
+	// HD (1.44 MB) MOOF, and its bit cell period from INFO timing
+	output reg          is_moof_hd,
+	output reg   [22:0] moof_period,
 	// a Disk Copy 4.2 image (dc42_header.v): its data fork starts 84 bytes
 	// in, and has_tags says a tag fork follows it; latched with `done`
 	output reg          is_dc42,
@@ -64,8 +67,8 @@ always @(posedge clk_sys)
 	if (capture) buf_mem[sd_buff_addr] <= {sd_buff_dout[7:0], sd_buff_dout[15:8]};
 
 reg  [7:0] word_idx;   // 0..255 within the current sector
-reg [12:0] sector;     // sector index within the image (up to 4096)
-reg [12:0] nsect;      // total sectors, latched at mount
+reg [12:0] sector;     // sector index 0..8191
+reg [13:0] nsect;      // total sectors, latched at mount
 
 // latch every mount request; one arriving during a drain must not be dropped
 reg mount_pending;
@@ -162,42 +165,68 @@ dc42_header disk_header (
 );
 
 // MOOF sniff, also in sector 0: the 8-byte signature "MOOF" FF 0A 0D 0A,
-// then INFO at byte 20 (+1 disk type: 1 = 400K GCR, 2 = 800K GCR; +2 write
-// protected).
+// then the INFO, TMAP and TRKS chunk IDs at bytes 12, 80 and 248. INFO data
+// at byte 20: +0 version, +1 disk type (1 = 400K GCR, 2 = 800K GCR, 3 =
+// 1.44 MB MFM), +2 write protected, +4 bit cell timing.
+reg [5:0] moof_chunks;
+reg [7:0] moof_version, moof_timing;
 reg  [3:0] sig_ok;     // one bit per signature word
 reg  [7:0] moof_type;
 reg        moof_wp;    // INFO write protected: the disk's tab was locked
 
 always @(posedge clk_sys) begin
-	if (sniff_rst) sig_ok <= 4'd0;
+	if (sniff_rst) begin
+		sig_ok <= 0;
+		moof_chunks <= 0;
+		moof_version <= 0;
+		moof_timing <= 0;
+	end
 	else if (sig_wr) begin
 		case (sd_buff_addr)
 		8'd0:  sig_ok[0] <= (sd_buff_dout == 16'h4F4D); // "MO"
 		8'd1:  sig_ok[1] <= (sd_buff_dout == 16'h464F); // "OF"
 		8'd2:  sig_ok[2] <= (sd_buff_dout == 16'h0AFF);
 		8'd3:  sig_ok[3] <= (sd_buff_dout == 16'h0A0D);
-		8'd10: moof_type <= sd_buff_dout[15:8];         // byte 21
-		8'd11: moof_wp   <= sd_buff_dout[0];            // byte 22
+		8'd6: moof_chunks[0] <= mdb_word == 16'h494e;
+		8'd7: moof_chunks[1] <= mdb_word == 16'h464f;
+		8'd40: moof_chunks[2] <= mdb_word == 16'h544d;
+		8'd41: moof_chunks[3] <= mdb_word == 16'h4150;
+		8'd124: moof_chunks[4] <= mdb_word == 16'h5452;
+		8'd125: moof_chunks[5] <= mdb_word == 16'h4b53;
+		8'd12: moof_timing <= sd_buff_dout[7:0];
+		8'd10: begin
+			moof_version <= sd_buff_dout[7:0];
+			moof_type <= sd_buff_dout[15:8];
+		end
+		8'd11: moof_wp   <= |sd_buff_dout[7:0]; // byte 22
 		default: ;
 		endcase
 	end
 end
 
-wire moof_seen = (sig_ok == 4'hF);
+wire moof_signature = (sig_ok == 4'hF);
+wire moof_seen = moof_signature && (&moof_chunks) && moof_version == 8'd1 &&
+                 loaded_size >= 64'd1536 && moof_type >= 8'd1 && moof_type <= 8'd3;
+wire moof_hd = moof_seen && moof_type == 8'd3;
+wire [7:0] moof_ticks = moof_timing != 0 ? moof_timing : (moof_hd ? 8'd8 : 8'd16);
 
 // published with `done`; double-sided until the medium says otherwise
 always @(posedge clk_sys) begin
 	if (reset) begin
 		media_ds <= 1'b1;
 		is_moof  <= 1'b0;
+		is_moof_hd <= 1'b0;
+		moof_period <= 0;
 		is_dc42 <= 1'b0;
 		has_tags <= 1'b0;
 	end
 	else if (state == DONE_PULSE) begin
 		is_moof  <= moof_seen;
-		is_dc42 <= dc42_gcr;
+		is_moof_hd <= moof_hd;
+		moof_period <= moof_seen ? moof_ticks * 23'd19584 : 23'd0;
+		is_dc42 <= dc42_valid;
 		has_tags <= dc42_gcr && dc42_tags;
-		media_ds <= moof_seen ? (moof_type == 8'd2) :
+		media_ds <= moof_seen ? (moof_type != 8'd1) :
 		            (!mdb_ok || (vol_blocks > SIDEDNESS_THRESHOLD));
 	end
 end
@@ -211,13 +240,12 @@ always @(posedge clk_sys) begin
 		wr_req  <= 1'b0;
 	end else begin
 		case (state)
-		IDLE: if (start_mount && pending_size != 0) begin
+		IDLE: if (start_mount && pending_size != 0 && pending_size <= 64'h400000) begin
 			loaded_size      <= pending_size;
 			readonly_latched <= pending_readonly;
 			// whole 512-byte blocks, rounding up (a MOOF ends with a
-			// META chunk of any length); the slot holds 2MB
-			nsect            <= (pending_size >= 64'h200000) ? 13'd4096 :
-			                    pending_size[21:9] + (pending_size[8:0] != 9'd0);
+			// META chunk of any length); the slot holds 4 MiB
+			nsect            <= pending_size[22:9] + {13'd0, |pending_size[8:0]};
 			sector           <= 13'd0;
 			state            <= SD_ASSERT;
 		end
@@ -255,7 +283,7 @@ always @(posedge clk_sys) begin
 		DRAIN_WAIT: if (wr_ack) begin
 			wr_req <= 1'b0;
 			if (word_idx == 8'd255) begin
-				if (sector == nsect - 13'd1) state <= DONE_PULSE;
+				if ({1'b0, sector} + 14'd1 == nsect) state <= DONE_PULSE;
 				else begin
 					sector <= sector + 13'd1;
 					state  <= SD_ASSERT;
@@ -270,9 +298,11 @@ always @(posedge clk_sys) begin
 			done  <= !mount_pending && !img_mounted;
 			// a MOOF captured from a locked disk stays locked. DC42 images
 			// mount read-only: writeback would need the tag fork and the
-			// header checksums kept in step
-			if ((moof_seen && moof_wp) || dc42_gcr) readonly_latched <= 1'b1;
-			if (dc42_gcr) loaded_size <= {32'd0, dc42_data_bytes};
+			// header checksums kept in step. A MOOF that fails the checks
+			// mounts as an empty drive
+			if ((moof_seen && moof_wp) || dc42_valid) readonly_latched <= 1'b1;
+			if (dc42_valid) loaded_size <= {32'd0, dc42_data_bytes};
+			if (moof_signature && !moof_seen) loaded_size <= 64'd0;
 			state <= IDLE;
 		end
 

@@ -43,6 +43,7 @@ module floppy_moof
 	input             cep,       // 8 MHz enable, same as the floppy logic
 	input             rst,       // mount/eject or non-MOOF image
 
+	input [22:0] image_bytes,
 	input             active,    // MOOF image inserted
 	input             spinning,  // motor on: the disk turns
 	input       [6:0] track,
@@ -84,7 +85,10 @@ module floppy_moof
 	                 S_CUR   = 4'd9,
 	                 S_NEXT  = 4'd10,
 	                 S_RUN   = 4'd11,
-	                 S_BLANK = 4'd12;
+	                 S_BLANK = 4'd12,
+	                 S_NBL0  = 4'd13,
+	                 S_NBL1  = 4'd14,
+	                 S_BC3   = 4'd15;
 	reg [3:0] state;
 
 	// one outstanding SDRAM read
@@ -96,7 +100,10 @@ module floppy_moof
 	reg [7:0]  cellCount;
 	reg [7:0]  trkIndex;
 	reg [15:0] startBlock;
-	reg [19:0] bitCount;
+	reg [31:0] bitCount;
+	reg [15:0] blockCount;
+	wire [32:0] trackBytes = ({1'b0, bitCount} + 33'd7) >> 3;
+	wire [32:0] trackEnd = {8'd0, startBlock, 9'd0} + trackBytes;
 	reg [19:0] bitIdx;     // head position, in bits from the track start
 	reg [21:0] trackBase;  // startBlock * 512
 
@@ -307,7 +314,18 @@ module floppy_moof
 
 			S_BLK1: if (rdValid) begin
 				startBlock[15:8] <= rdByte;
-				issue(22'd260 + {trkIndex, 3'b000});  // TRK.bitCount
+				issue(22'd258 + {trkIndex, 3'b000});
+				state <= S_NBL0;
+			end
+
+			S_NBL0: if (rdValid) begin
+				blockCount[7:0] <= rdByte;
+				issue(22'd259 + {trkIndex, 3'b000});
+				state <= S_NBL1;
+			end
+			S_NBL1: if (rdValid) begin
+				blockCount[15:8] <= rdByte;
+				issue(22'd260 + {trkIndex, 3'b000});
 				state <= S_BC0;
 			end
 
@@ -324,15 +342,21 @@ module floppy_moof
 			end
 
 			S_BC2: if (rdValid) begin
-				// bit counts fit 20 bits; a GCR track is well under 2^17
-				bitCount[19:16] <= rdByte[3:0];
+				// Read all 32 descriptor bits before applying the SE/30 bounds.
+				bitCount[23:16] <= rdByte;
+				issue(22'd263 + {trkIndex, 3'b000});
+				state <= S_BC3;
+			end
+			S_BC3: if (rdValid) begin
+				bitCount[31:24] <= rdByte;
 				trackBase       <= {startBlock[12:0], 9'd0};
 				rdValid         <= 1'b0;
 				state           <= S_WRAP;
 			end
 
 			S_WRAP: begin
-				if (bitCount == 20'd0 || startBlock < 16'd3)
+				if (bitCount == 0 || bitCount[31:18] != 0 || startBlock < 16'd3 ||
+					trackBytes > {8'd0, blockCount, 9'd0} || trackEnd > {10'd0, image_bytes})
 					state <= S_BLANK;
 				else begin
 					// keep the head position, wrapped into this track

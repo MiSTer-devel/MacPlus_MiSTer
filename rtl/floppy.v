@@ -86,6 +86,7 @@ module floppy
 	// the medium's own sidedness, from floppy_loader.v's mount-time sniff
 	input mediaSides,
 
+	input [22:0] moofBytes,
 	input moof,            // the image is a MOOF bitstream: floppy_moof.v plays it
 	// spindle duty index 0..399 from rtl/disk_pwm_duty.v
 	input [8:0] disk_pwm,
@@ -468,6 +469,7 @@ module floppy
 		.cep        ( cep ),
 		.rst        ( !_reset || writePathReset ),
 
+		.image_bytes( moofBytes ),
 		.active     ( moof && insertDisk && !driveRegs[`DRIVE_REG_CSTIN] ),
 		.spinning   ( !driveRegs[`DRIVE_REG_MOTORON] ),
 		.track      ( driveTrack ),

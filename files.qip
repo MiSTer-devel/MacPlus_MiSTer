@@ -21,6 +21,11 @@ set_global_assignment -name VERILOG_FILE rtl/scc.v
 set_global_assignment -name VERILOG_FILE rtl/uart/txuart.v
 set_global_assignment -name VERILOG_FILE rtl/uart/rxuart.v
 set_global_assignment -name VERILOG_FILE rtl/iwm.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/fdhd_cell_drive.sv
+set_global_assignment -name VERILOG_FILE rtl/se30_swim.v
+set_global_assignment -name VERILOG_FILE rtl/se30_fdhd.v
+set_global_assignment -name VERILOG_FILE rtl/se30_flp_encoder.v
+set_global_assignment -name VERILOG_FILE rtl/se30_flp_decoder.v
 set_global_assignment -name VERILOG_FILE rtl/dcd.v
 set_global_assignment -name VERILOG_FILE rtl/dcd_link.v
 set_global_assignment -name VERILOG_FILE rtl/dcd_disk.v

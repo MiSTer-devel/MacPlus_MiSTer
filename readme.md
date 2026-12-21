@@ -9,6 +9,7 @@ I've tried to optimize the code by converting to synchronous style and fixing so
 * Copy the [*.rbf](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) onto the root of SD card
 * Copy [boot0.rom & boot1.rom](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) (Plus and SE ROM files) to MacPlus folder
 * To use the 128K or 512K models, also copy [boot2.rom](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) (64K ROM file) to MacPlus folder
+* To use the SE FDHD, also copy boot3.rom (the SE FDHD ROM, checksum B306E171) to MacPlus folder
 * Copy disk images in raw, Disk Copy 4.2 or MOOF format to the MacPlus folder. A System 6.0.5 boot disk, [Disk605.dsk](media/Disk605.dsk), is in the media folder
 
 After a few seconds, the floppy disk icon should appear. Open the on-screen display using the F12 key and select a disk image. If a bootable system is found on disk, a smiling Mac icon will appear. MacPlus will then begin booting into the desktop.
@@ -24,6 +25,7 @@ The "Model" entry in the on-screen display selects the machine (Plus by default)
 | 512Ke | boot0.rom | 128K | 512K | 800K double-sided | no |
 | Plus | boot0.rom | 128K | 1MB or 4MB | 800K double-sided | yes |
 | SE | boot1.rom | 256K | 1MB or 4MB | 800K double-sided | yes |
+| SE FDHD | boot3.rom | 256K | 1MB or 4MB | 1.44MB SuperDrive | yes |
 
 ROMs are identified by the checksum in their first four bytes:
 
@@ -32,15 +34,16 @@ ROMs are identified by the checksum in their first four bytes:
 | boot0.rom | Macintosh Plus (v3) | 4D1F8172 |
 | boot1.rom | Macintosh SE | B2E362A8 |
 | boot2.rom | Macintosh 512K | 28BA4E50 |
+| boot3.rom | Macintosh SE FDHD | B306E171 |
 
 Model notes:
-- "Memory" option only applies to models with upgradeable RAM: Plus and SE
+- "Memory" option only applies to models with upgradeable RAM: Plus, SE and SE FDHD
 - SCSI, CD-ROM and CD Volume entries are grayed out for models lacking a SCSI bus
 - The 128K and 512K have a single-sided drive and a ROM that predates HFS, so disks must be 400K MFS images
 
 ## Alternate ROMs
 
-"Load ROM" under Advanced resets the selected model with the chosen ROM or BIN file. Changing models reverts the override. 128K, 512K, 512Ke, and Plus accept 64 KiB or 128 KiB images (and complete 1 MiB ROM-inator images). The SE accepts 256 KiB images only. An incompatible override leaves the stock slot selected.
+"Load ROM" under Advanced resets the selected model with the chosen ROM or BIN file. Changing models reverts the override. 128K, 512K, 512Ke, and Plus accept 64 KiB or 128 KiB images (and complete 1 MiB ROM-inator images). The SE and SE FDHD accept 256 KiB images only. An incompatible override leaves the stock slot selected.
 
 For split EPROM dumps, interleave high then low bytes. The ROM-inator maps read-only at `$400000–$4FFFFF`. A ROM swap leaves RAM, drives and SCSI hardware unchanged.
 
@@ -51,6 +54,8 @@ Internal and external floppy disk drives are both supported. They are the "Inter
 Floppy disk images may be raw DiskDup images (.dsk) or Disk Copy 4.2 images (.image, .dc42). Raw single-sided 400k images must be exactly 409,600 bytes and double-sided 800k images exactly 819,200 bytes. A Disk Copy 4.2 image is accepted when it has the standard 84-byte header and a 400k or 800k data fork, followed either by no tag fork or by the matching 9,600-byte or 19,200-byte one. The 12 tag bytes of each sector go out on the emulated disk ahead of its 512 data bytes, as on a real floppy, so software that reads the tags sees them. Disk Copy 4.2 images always mount write-protected.
 
 Applesauce MOOF bitstream images (.moof) of 400k and 800k disks play back bit by bit from their recorded tracks. The image's write-protect flag is honored. Writes go back into existing tracks; blank tracks stay blank. FLUX tracks are not supported yet.
+
+The SE FDHD has SuperDrives, which also read and write MFM disks: raw 720k (737,280 bytes) and 1.44 MB (1,474,560 bytes) images, Disk Copy 4.2 images of either, and 1.44 MB MOOF images. Its second floppy slot is set by "FDHD Floppy 2" under Advanced, taking effect on "Apply and reset": External (a SuperDrive on the external port), Internal (a second SuperDrive in the upper internal bay), or Internal (800K) (an 800k drive in that bay, which reads GCR disks only).
 
 Floppy disk images are writable when "Floppy Write" is set to On (the default is Off). An image marked read-only on the SD card stays write-protected. Disks can be erased and reformatted from the Mac (Special > Erase Disk), One-Sided or Two-Sided; an 800k image erased One-Sided becomes a 400k volume.
 
@@ -98,7 +103,7 @@ The core outputs the Mac's own 512x342 picture at the real 22.25 kHz / 60.15 Hz,
 
 ## Memory
 
-1MB and 4MB memory configurations are available on the Plus and the SE; the other models had their RAM soldered down and always report their own size. Cold boot with 4MB RAM selected takes some time before it starts to boot from FDD/SCSI, so be patient. Warm boot won't take as long.
+1MB and 4MB memory configurations are available on the Plus, the SE and the SE FDHD; the other models had their RAM soldered down and always report their own size. Cold boot with 4MB RAM selected takes some time before it starts to boot from FDD/SCSI, so be patient. Warm boot won't take as long.
 
 ## Keyboard
 

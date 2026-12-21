@@ -55,6 +55,7 @@ module iwm
 	input [1:0] diskTags,
 	input drive800k,        // drive mechanism: see floppy.v's port comment
 	input [1:0] mediaSides, // what the medium said at mount: see floppy.v
+	input [45:0] diskMoofBytes,
 	input [1:0] moof,       // the image is a MOOF bitstream: see floppy_moof.v
 	input [8:0] disk_pwm,   // spindle duty index 0..399: see floppy.v's tachometer
 	
@@ -82,18 +83,13 @@ module iwm
 	output        dskWriteReqExt,
 	input         dskWriteAckExt,
 
-	// DCD (Apple HD20) block-device slot, passed through to rtl/dcd.v
-	output [31:0] dcd_sd_lba,
-	output        dcd_sd_rd,
-	output        dcd_sd_wr,
-	input         dcd_sd_ack,
-	input   [7:0] dcd_sd_buff_addr,
-	input  [15:0] dcd_sd_buff_dout,
-	output [15:0] dcd_sd_buff_din,
-	input         dcd_sd_buff_wr,
-	input         dcd_img_mounted,
-	input  [63:0] dcd_img_size,
-	input         dcd_img_readonly,
+	// DCD on the external port
+	input         dcdPresent,
+	input   [7:0] readDataDcd,
+	input         newByteReadyDcd,
+	output  [2:0] phaseDcd,
+	output        enableDcd_n,
+	output        writeReqDcd,
 
 	// commit notice, per drive - see floppy.v's dskCommit* ports
 	output        dskCommitDoneInt,
@@ -125,9 +121,6 @@ module iwm
 	wire newByteReadyExt;
 	wire [7:0] readDataExt;
 	wire readTransitionExt;
-	// a DCD image is mounted (rtl/dcd.v)
-	wire dcdPresent;
-
 	// daisy chain (Apple's flow-through flip-flop): LSTRB with /ENBL2 asserted
 	// advances past the DCD to the external floppy; releasing /ENBL2 rewinds
 	reg  chainSel;          // 1 = the chain has advanced past the DCD
@@ -163,7 +156,9 @@ module iwm
 
 	// The DCD still takes bytes as the CPU writes them, not as the IWM shifts
 	// them out; see the write machine below.
-	wire writeReqDcd = dataRegWriteStrobe && selectExternalDriveNext;
+	assign writeReqDcd = dataRegWriteStrobe && selectExternalDriveNext;
+	assign phaseDcd = {ca2, ca1, ca0};
+	assign enableDcd_n = !(diskEnableExt && !chainSel);
 
 	// Floppies take each byte as the write machine moves it from the data
 	// register into the shifter (see writeLoadStrobe below).
@@ -204,6 +199,7 @@ module iwm
 		.drive800k(drive800k),
 		.mediaSides(mediaSides[0]),
 		.moof(moof[0]),
+		.moofBytes(diskMoofBytes[22:0]),
 		.disk_pwm(disk_pwm),
 		.diskEject(diskEject[0]),
 
@@ -254,6 +250,7 @@ module iwm
 		.drive800k(drive800k),
 		.mediaSides(mediaSides[1]),
 		.moof(moof[1]),
+		.moofBytes(diskMoofBytes[45:23]),
 		.disk_pwm(disk_pwm),
 		.diskEject(diskEject[1]),
 
@@ -277,40 +274,6 @@ module iwm
 
 		.dskCommitDone(dskCommitDoneExt),
 		.dskCommitAddr(dskCommitAddrExt)
-	);
-
-	// DCD (Apple HD20) at the head of the chain; it owns the port until the
-	// Mac advances the chain
-	wire  [7:0] readDataDcd;
-	wire        newByteReadyDcd;
-
-	dcd dcd0
-	(
-		.clk(clk),
-		.cep(cep),
-		.cen(cen),
-		.turbo(turbo),
-		._reset(_reset),
-		.ca0(ca0),
-		.ca1(ca1),
-		.ca2(ca2),
-		._enable(~(diskEnableExt & ~chainSel)),
-		.writeData(dataIn[7:0]),
-		.writeReq(writeReqDcd), // one-shot: see dataRegWriteSeen above
-		.readData(readDataDcd),
-		.newByteReady(newByteReadyDcd),
-		.sd_lba(dcd_sd_lba),
-		.sd_rd(dcd_sd_rd),
-		.sd_wr(dcd_sd_wr),
-		.sd_ack(dcd_sd_ack),
-		.sd_buff_addr(dcd_sd_buff_addr),
-		.sd_buff_dout(dcd_sd_buff_dout),
-		.sd_buff_din(dcd_sd_buff_din),
-		.sd_buff_wr(dcd_sd_buff_wr),
-		.img_mounted(dcd_img_mounted),
-		.img_size(dcd_img_size),
-		.img_readonly(dcd_img_readonly),
-		.present(dcdPresent)
 	);
 
 	wire [7:0] readDataExtSel      = dcdOwnsPort ? readDataDcd     : readDataExt;
