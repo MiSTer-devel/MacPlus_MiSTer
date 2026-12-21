@@ -134,7 +134,11 @@ module ncr5380
 	// DACK reads until the target's bus watchdog fired at 129 ms, leaving it
 	// polling BSR=0x98 -- DRQ clear -- forever. Hiding DRQ from this driver is
 	// what breaks it. The confirmed defect is fixed by gating dma_ack alone.
-	assign dreq = scsi_req & dma_en;
+	// A write the target is still flushing raises DRQ anyway: the DACK access
+	// then waits on DTACK (bus_hold), as on the SE glue. The SE ROM gives up
+	// on a blind write if DRQ stays low ~2 ms after a block.
+	wire write_holdable = ~scsi_io & (|target_holdoff);
+	assign dreq = (scsi_req | write_holdable) & dma_en;
 
 	// Hold the CPU only on a pseudo-DMA (DACK) data access that cannot be served.
 	// Register accesses are NEVER held: the driver learns about the frontier by
@@ -291,7 +295,7 @@ module ncr5380
 	 * Attempt 2's (cd & io) cannot, so that capture's identical counters are
 	 * still UNEXPLAINED. Hence: gate alone, latch untouched, one variable.
 	 */
-	wire bsr_dmarq = scsi_req & dma_en;	/* see dreq: DRQ stays visible */
+	wire bsr_dmarq = dreq;	/* see dreq: DRQ stays visible */
 	wire bsr_perr = 1'b0;	/* We don't do parity */
 	wire bsr_irq = irq_latch;	/* latched completion IRQ, cleared by a reg-7 read */
 	wire bsr_pmatch = 

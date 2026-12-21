@@ -38,6 +38,7 @@ module iwm
 	// byte rate stays at 8 MHz
 	input cen16,
 	input turbo,
+	input machineType, // 1 = Mac SE
 
 	input _reset,
 	input selectIWM,
@@ -327,6 +328,7 @@ module iwm
 	
 	// IWM mode register, written while the controller is disabled.
 	reg [4:0] iwmMode;
+	wire seGcr = machineType && iwmMode == 5'h17;
 	/* IWM mode register: S C M H L
  	 S	Clock speed:
 			0 = 7 MHz
@@ -334,7 +336,7 @@ module iwm
 		Should always be 1 for Macintosh.
 	 C	Bit cell time:
 			0 = 4 usec/bit (for 5.25 drives)
-			1 = 2 usec/bit (for 3.5 drives) (Macintosh mode)
+			1 = 2 usec/bit (for 3.5 drives) (SE exception below)
 	 M	Motor-off timer:
 			0 = leave drive on for 1 sec after program turns
 			    it off
@@ -472,7 +474,10 @@ module iwm
 	localparam [1:0] READ_WINDOW_EDGE1 = 2'd2;
 
 	always @(*) begin
-		case (iwmMode[4:3])
+		// The SE ROM programs $17 for 3.5-inch GCR. Use the same 16-clock
+		// cells as the Plus ROM's $1F for both the receiver and serializer,
+		// while returning the programmed mode on status reads.
+		case (seGcr ? 2'b11 : iwmMode[4:3])
 			2'b00: begin readWindowCycles = 6'd28; readHalfWindowCycles = 6'd14; end
 			2'b01: begin readWindowCycles = 6'd14; readHalfWindowCycles = 6'd7;  end
 			2'b10: begin readWindowCycles = 6'd36; readHalfWindowCycles = 6'd16; end
