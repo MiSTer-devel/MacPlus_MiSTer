@@ -9,7 +9,7 @@ I've tried to optimize the code by converting to synchronous style and fixing so
 * Copy the [*.rbf](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) onto the root of SD card
 * Copy [boot0.rom & boot1.rom](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) (Plus and SE ROM files) to MacPlus folder
 * To use the 128K or 512K models, also copy [boot2.rom](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) (64K ROM file) to MacPlus folder
-* To use the SE FDHD, also copy boot3.rom (the SE FDHD ROM, checksum B306E171) to MacPlus folder
+* To use the SE FDHD, also copy [boot3.rom](https://github.com/MiSTer-devel/MacPlus_MiSTer/tree/master/releases) (SE FDHD ROM file) to MacPlus folder
 * Copy disk images in raw, Disk Copy 4.2 or MOOF format to the MacPlus folder. A System 6.0.5 boot disk, [Disk605.dsk](media/Disk605.dsk), is in the media folder
 
 After a few seconds, the floppy disk icon should appear. Open the on-screen display using the F12 key and select a disk image. If a bootable system is found on disk, a smiling Mac icon will appear. MacPlus will then begin booting into the desktop.
